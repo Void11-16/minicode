@@ -14,6 +14,7 @@ import { requiredVisitMatches } from "./required-visits.ts";
 import { routeQueryHint } from "./route-request.ts";
 import { hasScope, scopeApplies } from "./opening-schedule.ts";
 import { DiscoveryPoolStore, type DiscoveryPool } from "./discovery-pool.ts";
+import { validVisitInfoAssessment, type VisitInfoAssessment } from "./visit-info-assessment.ts";
 import { OPENING_FIELDS, OPENING_POLICY_VERSION, extractOpeningFacts, validOpeningFact, isHistoricalOpening, sourcePriority, openingHoursFor, lastAdmissionFor, ruleApplies, requestedOpeningFields, type OpeningFact, type OpeningField, type OpeningSource } from "./opening-facts.ts";
 
 export interface PlaceEvidence {
@@ -159,7 +160,8 @@ export class TravelEvidenceStore {
       if (Array.isArray(disk.discovery_pools)) this.discoveryPools.merge(disk.discovery_pools);
       const query_log = merge(disk.query_log?.map((r) => ({ ...r, observed_at: r.at })) ?? [], [...this.queryLog.values()].map((r) => ({ ...r, observed_at: r.at })), (r) => r.key)
         .filter((r) => externalNow().getTime() - r.at >= 0 && externalNow().getTime() - r.at < QUERY_TTL_MS).sort((a, b) => a.at - b.at).slice(-100)
-        .map((r) => ({ key: r.key, tool: r.tool, city: r.city, entity: r.entity, topic: r.topic, status: r.status, at: r.at, ...(r.closure_policy_version === undefined ? {} : { closure_policy_version: r.closure_policy_version }), ...(r.opening_policy_version === undefined ? {} : { opening_policy_version: r.opening_policy_version }) }));
+        .map((r) => ({ key: r.key, tool: r.tool, city: r.city, entity: r.entity, topic: r.topic, status: r.status, at: r.at, ...(r.closure_policy_version === undefined ? {} : { closure_policy_version: r.closure_policy_version }), ...(r.opening_policy_version === undefined ? {} : { opening_policy_version: r.opening_policy_version }),
+          ...(validVisitInfoAssessment(r.opening_lookup) ? { opening_lookup: r.opening_lookup } : {}) }));
       await atomicWrite(path, JSON.stringify({ places: this.places, routes: this.routes, closures: this.closures, opening_facts: this.openingFacts, query_log, discovery_pools: this.discoveryPools.snapshot() }));
     });
   }
@@ -209,6 +211,8 @@ export class TravelEvidenceStore {
     if (record.tool === "get_place_visit_info" && record.closure_policy_version === undefined) record = { ...record, closure_policy_version: CLOSURE_POLICY_VERSION };
     if (record.tool === "get_place_visit_info" && record.opening_policy_version === undefined) record = { ...record, opening_policy_version: OPENING_POLICY_VERSION };
     if ([record.city, record.entity, record.topic].some((v) => v.length > 500)) return;
+    const previous = this.queryLog.get(record.key);
+    if (record.opening_lookup === undefined && validVisitInfoAssessment(previous?.opening_lookup)) record = { ...record, opening_lookup: previous.opening_lookup };
     this.queryLog.delete(record.key);
     this.queryLog.set(record.key, record);
     if (this.queryLog.size > 100) this.queryLog.delete(this.queryLog.keys().next().value!);
@@ -341,8 +345,29 @@ export class TravelEvidenceStore {
     if (fields.includes("sessions") && facts.sessions?.status !== "verified") pending.push("场次待确认");
     const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     if (bound.closed_dates?.includes(date) || bound.closure_verified && bound.closed_on?.includes(weekdays[new Date(date + "T00:00:00Z").getUTCDay()]!)) conflicts.push(`${name}在${date}有已核验的闭馆/关闭规则`);
-    return { name: visit.name, identity_verified: identity, checked: identity && missing.length === 0, pending, conflicts,
+    const researched = this.openingResearchFinished(city, name, missing, date);
+    return { name: visit.name, identity_verified: identity, checked: identity && missing.length === 0,
+      research_complete: identity && conflicts.length === 0 && (missing.length === 0 || researched), pending, conflicts,
       evidence_ids: [...new Set([bound.evidence_id, ...fields.map((field) => facts[field]?.id)].filter((id): id is string => !!id))] };
+  }
+
+  openingLookupFor(city: string, inputName: string, day?: string): VisitInfoAssessment | undefined {
+    const name = this.canonicalPlaceName(inputName, city);
+    return this.openingLookups(city, name, day).at(-1);
+  }
+
+  private openingLookups(city: string, name: string, day?: string): VisitInfoAssessment[] {
+    const now = externalNow().getTime();
+    return [...this.queryLog.values()].filter((record) => record.tool === "get_place_visit_info" && record.city === city && this.canonicalPlaceName(record.entity, city) === name
+      && record.opening_policy_version === OPENING_POLICY_VERSION && record.at <= now && now - record.at < QUERY_TTL_MS
+      && validVisitInfoAssessment(record.opening_lookup) && (record.opening_lookup.visit_date === undefined || record.opening_lookup.visit_date === day))
+      .sort((a, b) => a.at - b.at).map((record) => record.opening_lookup!);
+  }
+
+  /** 有界检索结束或来源正在退避时，带着未知项推进排程；不代表已核实或实际发出了请求。 */
+  private openingResearchFinished(city: string, name: string, missing: readonly OpeningField[], day?: string): boolean {
+    const queries = this.openingLookups(city, name, day);
+    return missing.every((field) => queries.some((query) => (query.attempted || query.outcome === "blocked") && query.requested.includes(field)));
   }
 
   openingSummary(city: string, name: string, fields: readonly OpeningField[], day?: string): string {
@@ -355,7 +380,7 @@ export class TravelEvidenceStore {
       }
       if (!fact) return `${labels[field]}：尚未查询`;
       if (fact.status !== "verified") return `${labels[field]}：${{ not_found: "未找到依据", conflicting: "来源冲突", needs_confirmation: "适用条件待确认" }[fact.status]}`;
-      return `${labels[field]}：${JSON.stringify(fact.value)} evidence_id=${fact.id}${fact.sources[0]?.url ? ` 来源=${fact.sources[0].url}` : ""}`;
+      return `${labels[field]}：${JSON.stringify(fact.value)} evidence_id=${fact.id}${fact.sources[0]?.url ? ` 来源=${fact.sources[0].url}` : ""}${fact.coverage === "partial" ? "（仅核实所列规则，未声明资料已查齐）" : ""}`;
     }).join("\n");
   }
 
@@ -522,6 +547,7 @@ export class TravelEvidenceStore {
       p.name === item.name && (item.evidence_id === undefined || p.id === item.evidence_id));
     const opening = city ? this.openingFactsFor(city, item.name, day) : {};
     const hasOpeningHours = city ? this.openingFactsFor(city, item.name).hours !== undefined : false;
+    const hadOpeningEvidence = Boolean(item.opening_hours?.source && item.opening_evidence_ids?.length);
     let hours = opening.hours ? openingHoursFor(opening.hours, day, opening.last_admission) : place?.opening_hours;
     const admission = lastAdmissionFor(opening.last_admission, day);
     if (hours && admission) hours = { ...hours, last_admission: admission };
@@ -544,11 +570,12 @@ export class TravelEvidenceStore {
       ...(closure === undefined ? {} : { closure_holiday_exception: closure.holiday_exception === true, closed_on: closure.verified === true && closure.policy_version === CLOSURE_POLICY_VERSION ? closure.closed_on : undefined,
         closure_verified: closure.verified === true && closure.policy_version === CLOSURE_POLICY_VERSION,
         closure_policy_version: closure.policy_version === CLOSURE_POLICY_VERSION ? CLOSURE_POLICY_VERSION : undefined }),
-      ...(hasOpeningHours || hours ? { opening_hours: hours } : {}),
+      ...(hasOpeningHours || hours || hadOpeningEvidence ? { opening_hours: hours } : {}),
       ...(closureFact === undefined || closureFact.status === "not_found" ? {} : { closed_on: closureFact.field === "closure" && closureFact.status === "verified" ? closureFact.value?.closed_on : undefined,
         closure_verified: closureFact.status === "verified", closure_holiday_exception: closureFact.field === "closure" && closureFact.value?.holiday_exception === true,
         closure_policy_version: closureFact.status === "verified" ? CLOSURE_POLICY_VERSION : undefined }),
       opening_evidence_ids: used.length ? used : undefined, closed_dates: closedDates.length ? closedDates : undefined,
+      opening_lookup: city ? this.openingLookupFor(city, item.name, day) : undefined,
       opening_sessions: sessions?.field === "sessions" && sessions.status === "verified" ? sessions.value : undefined,
       ...this.bindRoute(item, city),
     };

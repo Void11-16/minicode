@@ -237,14 +237,14 @@ test("web: 首页与状态接口", async () => {
   const html = await (await fetch(`${base}/`)).text();
   assert.match(html, /minicode travels · 旅行规划工作台/);
   assert.match(html, /下一站，/);
-  assert.match(html, /travel-toggle/); // 旅行规划是可开关的能力，不是默认身份
+  assert.doesNotMatch(html, /travel-toggle/);
+  assert.match(html, /<dialog class="brief" id="brief"/);
+  assert.match(html, /填写旅行需求/);
   assert.match(html, /id="brief-start-date"/);
   assert.match(html, /id="brief-end-date"/);
   assert.match(html, /id="brief-days"/);
   assert.match(html, /data-\$\{group\}="\$\{value\}"/);
-  assert.match(html, /\["慢", "松弛", "每天 1-2 个主景点"\]/);
-  assert.match(html, /\["适中", "适中", "每天 3-4 个景点"\]/);
-  assert.match(html, /\["紧凑", "紧凑", "尽量多看，少留空白"\]/);
+  assert.match(html, /<summary>更多偏好/);
   assert.match(html, /function removeEmptyAiCards/);
   assert.match(html, /function updateSessionUsage/);
   assert.match(html, /\/routes\?day=\$\{dayNo\}/);
@@ -252,7 +252,7 @@ test("web: 首页与状态接口", async () => {
   const state = await (await fetch(`${base}/api/state`)).json();
   assert.equal(state.provider, "mock");
   assert.equal(state.busy, false);
-  assert.equal(state.travelMode, false, "默认是通用助手，旅行规划需显式开启");
+  assert.equal(state.travelMode, true);
   assert.ok(state.tools >= 17);
 
   await close();
@@ -580,7 +580,7 @@ test("web: 模型请求失败时只发一次错误并保存可见的聊天回复
   }
 });
 
-test("web: 自然语言追加第二天，返回增量回复且第一天保持原样", async () => {
+test("web: single对照自然语言追加第二天，返回增量回复且第一天保持原样", async () => {
   const root = await mkdtemp(join(tmpdir(), "minicode-web-local-edit-"));
   const title = "北京对话追加回归";
   const date = "2026-11-17";
@@ -605,7 +605,7 @@ test("web: 自然语言追加第二天，返回增量回复且第一天保持原
       }) }] };
     },
   };
-  const running = await startWebServer({ rootDir: root, port: 0, auth: false, providerOverride: provider });
+  const running = await startWebServer({ rootDir: root, port: 0, auth: false, providerOverride: provider, configOverrides: { travelAgentMode: "single" } });
   const base = `http://127.0.0.1:${running.port}`;
   try {
     const response = await fetch(`${base}/api/chat`, {
@@ -752,7 +752,7 @@ test("web: CORS 预检与跨源头（file:// 直开页面也能连）", async ()
   await close();
 });
 
-test("web: 旅行规划模式开关（切换重建运行时，会话保留）", async () => {
+test("web: 旅行模式默认启用，模式兼容接口不重置会话", async () => {
   const { port, close } = await withMockServer();
   const base = `http://127.0.0.1:${port}`;
 
@@ -764,7 +764,7 @@ test("web: 旅行规划模式开关（切换重建运行时，会话保留）", 
         body: JSON.stringify({ message }),
       }).then((res) => res.text());
 
-    // 开启
+    assert.equal((await (await fetch(`${base}/api/state`)).json()).travelMode, true);
     const on = await (await fetch(`${base}/api/mode`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -773,17 +773,16 @@ test("web: 旅行规划模式开关（切换重建运行时，会话保留）", 
     assert.equal(on.travelMode, true);
     assert.equal((await (await fetch(`${base}/api/state`)).json()).travelMode, true);
 
-    // 开启状态下对话正常，历史保留；切回通用后历史仍在
     await chat("模式切换前的消息");
-    const off = await (await fetch(`${base}/api/mode`, {
+    const off = await fetch(`${base}/api/mode`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ travel: false }),
-    })).json();
-    assert.equal(off.travelMode, false);
+    });
+    assert.equal(off.status, 400);
+    assert.equal((await (await fetch(`${base}/api/state`)).json()).travelMode, true);
     const history = await (await fetch(`${base}/api/history`)).json();
     assert.ok(history.messages.some((m: { content: string }) => m.content === "模式切换前的消息"));
-    await chat("通用模式下也能正常对话");
 
     // 非法参数
     const bad = await fetch(`${base}/api/mode`, {
@@ -794,6 +793,37 @@ test("web: 旅行规划模式开关（切换重建运行时，会话保留）", 
     assert.equal(bad.status, 400);
   } finally {
     await close();
+  }
+});
+
+test("web: 首日保存后才开始推送行程，后续保存推送新版本", async () => {
+  const root = await mkdtemp(join(tmpdir(), "minicode-web-plan-update-"));
+  const title = "杭州三日游";
+  const dates = ["2026-11-20", "2026-11-21", "2026-11-22"];
+  const names = ["西湖", "灵隐寺", "九溪"];
+  const day = (index: number) => ({ date: dates[index], items: [
+    { type: "visit", name: names[index], time: "10:00", end_time: "12:00" },
+  ] });
+  const provider = new ToolProvider([
+    { name: "save_itinerary", arguments: JSON.stringify({ title, outline: dates.map((date, index) => ({ date, visits: [{ name: names[index] }] })) }) },
+    ...[1, 0, 2].map((index) => ({ name: "save_itinerary", arguments: JSON.stringify({ title, days: [day(index)] }) })),
+  ]);
+  const running = await startWebServer({ rootDir: root, port: 0, auth: false, providerOverride: provider });
+  const base = `http://127.0.0.1:${running.port}`;
+  try {
+    const response = await fetch(`${base}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "杭州玩三天" }),
+    });
+    const events: Record<string, unknown>[] = [];
+    await collectSse(response, (event) => { events.push(event); });
+    const updates = events.filter((event) => event.type === "plan_update").map((event) => event.plan);
+    assert.deepEqual(updates.map((plan) => (plan as { revision: number }).revision), [3, 4]);
+    assert.ok(events.findIndex((event) => event.type === "plan_update") < events.findIndex((event) => event.type === "reply"));
+    assert.deepEqual((await (await fetch(`${base}/api/state`)).json()).plan, updates.at(-1));
+  } finally {
+    await running.close();
   }
 });
 

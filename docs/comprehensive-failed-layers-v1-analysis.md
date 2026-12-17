@@ -11,7 +11,7 @@
 
 本次与v28均为单次真实联网运行，部分旅行日期、外部数据、模型输出和评分版本不同（v10→v11）。以下比较实际产物和错误，不把分数变化直接当作改造效果，也不据1次样本推断稳定通过率。
 
-[原始可读报告](../eval/runs/comprehensive-failed-layers-v1/report.md) · [机器报告](../eval/runs/comprehensive-failed-layers-v1/report.json) · [批次清单](../eval/runs/comprehensive-failed-layers-v1/manifest.json) · [上次分析](comprehensive-failed-day-tasks-v1-analysis.md)
+原始可读报告（本地归档） · 机器报告（本地归档） · 批次清单（本地归档） · [上次分析](comprehensive-failed-day-tasks-v1-analysis.md)
 
 ## 各案例结果
 
@@ -58,7 +58,7 @@
 - 执行：33轮 / 43次工具，436,145 Token，估算¥0.4155。
 - P1分类：`incomplete-day-end` ×2；`unverified-place-evidence` ×2；`uncertain-required-visit` ×1；`missing-route-leg` ×4。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-family/attempt-1/plans/杭州两日亲子游.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-family/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-family/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-family/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-family/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ## 苏州长辈（suzhou-3d-senior）
 
@@ -69,7 +69,7 @@
 - 独立需求失败：`daily-visit-limit`：第 1 天游览 3 个主景点，上限 2。
 - 首日仍有无时间条目，以及苏州博物馆→苏州恋爱博物馆、苏州恋爱博物馆→酒店两段真实路线缺失；首日3个主景点超出上限2。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/suzhou-3d-senior/attempt-1/plans/苏州三日亲子慢游两位70岁父母.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/suzhou-3d-senior/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/suzhou-3d-senior/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/suzhou-3d-senior/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/suzhou-3d-senior/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ## 成都全素（chengdu-3d-vegetarian）
 
@@ -79,9 +79,9 @@
 - P1分类：`title-day-mismatch` ×1；`unmaterialized-outline-day` ×1。
 - 缺失日期为2026-11-12。对应拒绝草稿记录文殊院停留超出08:00—17:00，另有`opening_hours`被传为字符串的参数错误；后续日期已保存，说明不是前一天失败后所有日期都未获执行。失败草稿与最终行程分开保留。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/chengdu-3d-vegetarian/attempt-1/plans/成都三日全素人文游.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/chengdu-3d-vegetarian/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/chengdu-3d-vegetarian/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/chengdu-3d-vegetarian/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/chengdu-3d-vegetarian/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
-[缺失日的最后拒绝草稿](../eval/runs/comprehensive-failed-layers-v1/cases/chengdu-3d-vegetarian/attempt-1/.minicode/day-tasks/bc23ab43bf8a7cb12620/rejected-draft.json)
+缺失日的最后拒绝草稿（本地归档）
 
 ## 北京固定酒店（beijing-3d-fixed-hotel）
 
@@ -90,7 +90,7 @@
 - 执行：51轮 / 80次工具，724,496 Token，估算¥0.6357。
 - 通过表示现有strict和独立需求检查通过；P2及核验层未达标内容仍须显示，不能解读为所有开放资料已核实。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/beijing-3d-fixed-hotel/attempt-1/plans/北京三日游.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/beijing-3d-fixed-hotel/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/beijing-3d-fixed-hotel/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/beijing-3d-fixed-hotel/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/beijing-3d-fixed-hotel/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ## 赤峰远郊（chifeng-5d-remote-mix）
 
@@ -99,7 +99,7 @@
 - 执行：52轮 / 72次工具，705,256 Token，估算¥0.6175。
 - P1分类：`timeline-gap` ×1；`long-transport` ×3；`unverified-place-evidence` ×4；`missing-day-window` ×3；`uncertain-required-visit` ×1；`missing-route-leg` ×3；`unverified-route` ×7。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/chifeng-5d-remote-mix/attempt-1/plans/赤峰五日自驾游.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/chifeng-5d-remote-mix/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/chifeng-5d-remote-mix/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/chifeng-5d-remote-mix/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/chifeng-5d-remote-mix/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ## 杭州天气备选（hangzhou-2d-weather-backup）
 
@@ -108,7 +108,7 @@
 - 执行：22轮 / 30次工具，274,739 Token，估算¥0.2151。
 - P1分类：`timeline-gap` ×1；`missing-accommodation` ×2；`incomplete-day-end` ×1；`uncertain-required-visit` ×1；`missing-route-leg` ×2。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-weather-backup/attempt-1/plans/杭州两日游.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-weather-backup/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-weather-backup/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-weather-backup/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/hangzhou-2d-weather-backup/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ## 福州慢逛（fuzhou-4d-slow-exclusions）
 
@@ -118,4 +118,4 @@
 - P1分类：`timeline-gap` ×1；`missing-accommodation` ×4；`incomplete-day-end` ×3；`uncertain-required-visit` ×1；`missing-route-leg` ×1。
 - 独立需求失败：`fixed-stay`：全程固定同一酒店，且每个过夜日都有住宿锚点。
 
-[完整质量报告](../eval/runs/comprehensive-failed-layers-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/plans/福州四日慢游三坊七巷烟台山.quality.md) · [最终行程](../eval/runs/comprehensive-failed-layers-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/final-itinerary.json) · [Session](../eval/runs/comprehensive-failed-layers-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-layers-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-layers-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/attempt.json)
+完整质量报告（本地归档） · 最终行程（本地归档） · Session（本地归档） · 诊断（本地归档） · attempt（本地归档）

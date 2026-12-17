@@ -155,6 +155,7 @@ async function runWorkflowAttempt(input: {
     writeRoot: directory,
     workspace: directory,
     allowCommands: false,
+    searchProvider: null,
   });
   const startedAt = new Date().toISOString();
   const started = Date.now();

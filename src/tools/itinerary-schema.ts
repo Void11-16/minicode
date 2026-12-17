@@ -3,6 +3,7 @@ import { parseRequirements, type TravelRequirements } from "./travel-requirement
 import { parsePlanningLayers, type PlanningLayers } from "../core/planning-layers.ts";
 import type { RecommendationMode } from "./recommendation-policy.ts";
 import type { CoordinateSystem } from "./coordinates.ts";
+import { validVisitInfoAssessment, type VisitInfoAssessment } from "./visit-info-assessment.ts";
 
 export const ITINERARY_ITEM_TYPES = [
   "visit",
@@ -68,6 +69,8 @@ export interface ItineraryItem {
   readonly opening_hours?: ItineraryOpeningHours;
   /** 开放信息由证据仓库回填，保留实际采用的字段证据ID。 */
   readonly opening_evidence_ids?: readonly string[];
+  /** 宿主回填的查询进度；查询失败不赋予营业事实，也不代替质量验收。 */
+  readonly opening_lookup?: VisitInfoAssessment;
   readonly opening_sessions?: readonly { readonly starts: string; readonly ends?: string }[];
   readonly closed_dates?: readonly string[];
   readonly closed_on?: readonly string[];
@@ -94,6 +97,7 @@ export interface ItineraryOpeningHours {
   readonly last_admission?: string;
   readonly source?: string;
   readonly intervals?: readonly { readonly opens: string; readonly closes: string }[];
+  readonly coverage?: "source_declared" | "partial";
 }
 
 export type ItineraryDayType = "full" | "arrival" | "departure" | "transfer";
@@ -512,6 +516,7 @@ function parseItem(raw: unknown, defaultId: string, ids: Map<string, number>, da
     ...(ticketPrice !== undefined ? { ticket_price_per_person: ticketPrice } : {}),
     ...(source.opening_hours === undefined ? {} : { opening_hours: parseOpeningHours(source.opening_hours) }),
     ...(source.opening_evidence_ids === undefined ? {} : { opening_evidence_ids: parseStringList(source.opening_evidence_ids, "opening_evidence_ids", 5) }),
+    ...(source.opening_lookup === undefined ? {} : { opening_lookup: parseOpeningLookup(source.opening_lookup) }),
     ...(source.closed_dates === undefined ? {} : { closed_dates: parseStringList(source.closed_dates, "closed_dates", 100).map((day) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) throw new Error("closed_dates需要有效ISO日期"); return day;
     }) }),
@@ -537,12 +542,14 @@ function parseOpeningHours(raw: unknown): ItineraryOpeningHours {
     throw new Error("opening_hours.opens / closes 必须是 HH:MM");
   }
   const sourceName = optionalString(source.source);
+  if (source.coverage !== undefined && source.coverage !== "source_declared" && source.coverage !== "partial") throw new Error("opening_hours.coverage不合法");
   return {
     opens,
     closes,
     ...(source.intervals === undefined ? {} : { intervals: parseIntervals(source.intervals) }),
     ...(source.last_admission === undefined ? {} : { last_admission: optionalTime(source.last_admission, "opening_hours.last_admission") }),
     ...(sourceName !== undefined ? { source: sourceName } : {}),
+    ...(source.coverage === undefined ? {} : { coverage: source.coverage as "source_declared" | "partial" }),
   };
 }
 
@@ -609,6 +616,11 @@ function parseLocation(raw: unknown): ItineraryLocation {
     ...(longitude !== undefined ? { longitude } : {}),
     ...(sourceName !== undefined ? { source: sourceName } : {}),
   };
+}
+
+function parseOpeningLookup(value: unknown): VisitInfoAssessment {
+  if (!validVisitInfoAssessment(value)) throw new Error("opening_lookup查询记录不合法");
+  return value;
 }
 
 function parseItemType(value: string): ItineraryItemType {

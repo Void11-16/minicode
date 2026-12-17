@@ -88,6 +88,24 @@ test("需求时间窗沿用行程时间线口径：餐厅候选不占时间，�
   assert.ok(checkRequirements(onlyCandidates, requirements).some((check) => !check.passed));
 });
 
+test("单日要求覆盖全程边界，指定车站须实际按时到达；出发锚点本身无需占用时长", () => {
+  const base = fixture();
+  const requirements = parseRequirements({
+    daily_window: { start: "10:00", end: "18:00" }, max_visits_per_day: 2,
+    day_requirements: [{ day: 2, start: "08:00", end: "15:00", max_visits_per_day: 1, end_place: "苏州站" }],
+  }, 2, "case");
+  const outbound = { id: "r", type: "transport" as const, name: "平江路到苏州站", from: "平江路", to: "苏州站", time: "08:30", end_time: "09:00" };
+  const anchor = { id: "a", type: "rest" as const, name: "平江路", time: "08:30" };
+  const withItems = (items: Itinerary["days"][number]["items"]): Itinerary => ({ ...base, days: [base.days[0]!, { ...base.days[1]!, items }] });
+  assert.ok(checkRequirements(withItems([anchor, outbound]), requirements).every((check) => check.passed));
+  const wrongDestination = checkRequirements(withItems([anchor, { ...outbound, to: "苏州北站" }]), requirements);
+  assert.ok(wrongDestination.some((check) => check.code === "day-end-place" && !check.passed));
+  const late = checkRequirements(withItems([anchor, { ...outbound, end_time: "15:01" }]), requirements);
+  assert.ok(late.some((check) => check.code === "day-end-place" && !check.passed));
+  assert.ok(late.some((check) => check.code === "activity-window" && !check.passed));
+  assert.ok(checkRequirements(withItems([anchor]), requirements).some((check) => check.code === "activity-window" && !check.passed));
+});
+
 test("需求验收：禁止点检查父景区与内部推荐点，每日数量按主景区计数", () => {
   const itinerary = parseItinerary({ title: "北京一日游", days: [{ items: [
     { id: "a", type: "visit", name: "天坛-祈年殿", parent_visit: { name: "天坛" }, recommended_spots: ["皇穹宇"] },
@@ -123,6 +141,9 @@ test("需求文件验证：拒绝未知字段、无效日期、重复日序、�
     { daily_window: { start: "10:00", end: "18:00", typo: 1 } },
     { day_windows: [{ day: 3, start: "10:00", end: "18:00" }] },
     { day_windows: [1, 1].map((day) => ({ day, start: "10:00", end: "18:00" })) },
+    { day_requirements: [{ day: 1 }] },
+    { day_requirements: [{ day: 2, end: "08:00" }], daily_window: { start: "09:00", end: "18:00" } },
+    { day_requirements: [{ day: 1, allow_early_finish: "true" }, { day: 1, end_place: "苏州站" }] },
     { forbidden_visits: [""] },
   ]) assert.throws(() => parseRequirements(raw, 2, "case"), /requirements/);
   for (const budget of [-1, NaN, Infinity]) assert.throws(() => parseEvalCase({ id: "case", title: "测试", days: 1, request: "测试", budget_per_person_yuan: budget }, "case"), /预算|budget/);

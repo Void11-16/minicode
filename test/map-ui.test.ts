@@ -6,7 +6,7 @@ import { createContext, Script } from "node:vm";
 const html = await readFile(new URL("../src/web/index.html", import.meta.url), "utf8");
 const functions = html.slice(html.indexOf("      function cancelRouteRequests()"), html.indexOf("      const markerById"));
 const routeFunctions = html.slice(html.indexOf("      async function ensureRouteDay("), html.indexOf("      const QUALITY_LABELS"));
-const loadFunction = html.slice(html.indexOf("      async function loadItinerary(title)"), html.indexOf("      async function loadPlanList()"));
+const loadFunction = html.slice(html.indexOf("      async function loadItinerary("), html.indexOf("      async function loadPlanList()"));
 function deferred<T>() {
   let resolve: (value: T) => void = () => {};
   const promise = new Promise<T>((r) => { resolve = r; });
@@ -24,6 +24,7 @@ function harness() {
     currentRoutes: { days: [] }, currentDay: -1, routeGeneration: 1,
     routeRequests: new Map(), routeControllers: new Map(), loadedRouteDays: new Set(), routeStates: new Map(),
     planController: null, mapListController: null,
+    panel: { classList: { remove() {} } }, followedPlan: null,
     planMeta: new Map(),
     renderMapSide() {}, renderDay() {}, renderDayTabs() {}, closeItemEditor() {}, cancelRouteRequests() {}, renderPlanMeta() {}, mapToast() {},
     useDisplayCoordinates(value: unknown) { return value; },

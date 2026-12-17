@@ -12,6 +12,18 @@ import { normalizeTravelState, type TravelState } from "./travel-state.ts";
 /** 工具已经执行完后，历史里只需保留调用语义；完整参数会以文件或工具结果为准 */
 export const HISTORY_TOOL_ARGUMENT_MAX_CHARS = 1200;
 
+export interface AgentExecution {
+  readonly id: string;
+  readonly role: "planner" | "modifier";
+  readonly status: "running" | "finished" | "aborted" | "failed" | "handed_off";
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly reason: string;
+  readonly artifact?: string;
+  readonly scope?: { readonly title: string; readonly editableDates: readonly string[]; readonly readOnly?: boolean };
+  readonly appliedUsage?: UsageSummary;
+}
+
 /** 把超大工具参数替换成合法 JSON 占位，调用 id/name 保持不变以维持协议配对 */
 export function compactToolCallArguments(
   argumentsJson: string,
@@ -43,6 +55,8 @@ export class Session {
   private travelStateValue: TravelState | undefined;
   /** 宿主当前模式，不随历史摘要或磁盘会话恢复覆盖。 */
   private travelModeValue = false;
+  private accountingParent?: Session;
+  private executionRecords: AgentExecution[] = [];
   private readonly estimator = new TokenEstimator();
 
   constructor(id: string = defaultSessionId(), initialMessages: readonly Message[] = []) {
@@ -59,15 +73,34 @@ export class Session {
   }
 
   get requestContexts(): readonly RequestContextRecord[] { return this.requestContextsValue.map((item) => ({ ...item })); }
+  get agentExecutions(): readonly AgentExecution[] { return this.executionRecords; }
+
+  recordAgentExecution(record: AgentExecution): void {
+    this.executionRecords = [...this.executionRecords.filter(item => item.id !== record.id), structuredClone(record)].slice(-30);
+  }
+
+  /** 子执行只转发实际新增用量；检查点不会重复累加，父会话费用上限实时生效。 */
+  attachAccounting(parent: Session): void {
+    if (parent === this || this.accountingParent) throw new Error("执行用量只能绑定一个不同的父会话");
+    this.accountingParent = parent;
+  }
+
+  addUsageSummary(usage: UsageSummary): void {
+    if (Object.values(usage).some(value => !Number.isFinite(value) || value < 0)) throw new Error("执行用量需要非负有限数值");
+    this.usageSummary = { promptTokens: this.usageSummary.promptTokens + usage.promptTokens, completionTokens: this.usageSummary.completionTokens + usage.completionTokens,
+      totalTokens: this.usageSummary.totalTokens + usage.totalTokens, requests: this.usageSummary.requests + usage.requests, cacheHitTokens: this.usageSummary.cacheHitTokens + usage.cacheHitTokens };
+  }
 
   recordRequestContext(metrics: RequestContextMetrics): void {
     this.requestContextsValue.push({ ...metrics, at: Date.now() });
     this.requestContextsValue = this.requestContextsValue.slice(-200);
+    this.accountingParent?.recordRequestContext(metrics);
   }
 
   completeRequestContext(usage: TokenUsage): void {
     const index = this.requestContextsValue.length - 1;
     if (index >= 0) this.requestContextsValue[index] = { ...this.requestContextsValue[index]!, actualPromptTokens: usage.promptTokens, cacheHitTokens: usage.promptCacheHitTokens ?? 0 };
+    this.accountingParent?.completeRequestContext(usage);
   }
 
   /** 当前上下文纪元编号（每次压缩 +1，随会话持久化） */
@@ -159,6 +192,7 @@ export class Session {
       requests: this.usageSummary.requests + 1,
       cacheHitTokens: this.usageSummary.cacheHitTokens + (usage.promptCacheHitTokens ?? 0),
     };
+    this.accountingParent?.addUsage(usage);
   }
 
   /**
@@ -289,6 +323,7 @@ export class Session {
     this.activeToolsValue = [];
     this.travelStateValue = undefined;
     this.requestContextsValue = [];
+    this.executionRecords = [];
   }
 
   /**
@@ -315,6 +350,7 @@ export class Session {
       approvalMode: this.approvalModeValue,
       activeTools: [...this.activeToolsValue],
       travelState: this.travelStateValue,
+      ...(this.executionRecords.length ? { agentExecutions: this.executionRecords } : {}),
     };
   }
 
@@ -358,6 +394,9 @@ export class Session {
         required.every((key) => Object.hasOwn(record, key)) && Object.entries(record).every(([key, value]) => allowed.has(key) && typeof value === "number" && Number.isFinite(value) && value >= 0)).slice(-200).map((record) => ({ ...record }));
     }
     session.travelStateValue = normalizeTravelState(data.travelState);
+    session.executionRecords = (Array.isArray(data.agentExecutions) ? data.agentExecutions : []).filter(record => record && typeof record.id === "string" && /^[\w-]{1,100}$/.test(record.id)
+      && ["planner", "modifier"].includes(record.role) && ["running", "finished", "aborted", "failed", "handed_off"].includes(record.status)
+      && Number.isFinite(record.startedAt) && typeof record.reason === "string").slice(-30).map(record => structuredClone(record));
     return session;
   }
 }
@@ -380,6 +419,7 @@ export interface SessionData {
   readonly activeTools?: readonly string[];
   /** 从旅行工具提取的稳定结构化事实（旧会话缺省为空） */
   readonly travelState?: TravelState;
+  readonly agentExecutions?: readonly AgentExecution[];
 }
 
 function defaultSessionId(): string {

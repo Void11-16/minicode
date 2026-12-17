@@ -1,0 +1,29 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - yandex
+      - yahoo
+      - 360search
+server:
+  secret_key: "__LOCAL_SECRET__"
+  bind_address: "0.0.0.0"
+  port: 8080
+  limiter: false
+  public_instance: false
+search:
+  formats: [html, json]
+  default_lang: "zh-CN"
+  safe_search: 0
+outgoing:
+  request_timeout: 8.0
+  max_request_timeout: 10.0
+engines:
+  - name: yandex
+    disabled: false
+    timeout: 8.0
+  - name: yahoo
+    disabled: false
+    timeout: 8.0
+  - name: 360search
+    disabled: false
+    timeout: 8.0

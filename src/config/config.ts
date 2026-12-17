@@ -2,10 +2,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export interface AppConfig {
+  /** 默认dual：规划与修改分开执行；single保留原单Agent对照。 */
+  readonly travelAgentMode?: "dual" | "single";
   /** auto: 按 Key 自动判断；也可强制 mock / deepseek / openai */
   readonly provider: "auto" | "mock" | "deepseek" | "openai";
   readonly deepseekApiKey?: string;
   readonly amapApiKey?: string;
+  /** 配置后优先使用SearXNG；现有HTML搜索只补缺口或服务故障。 */
+  readonly searxngUrl?: string;
+  readonly searxngEngines?: string;
   readonly deepseekModel?: string;
   readonly llmApiKey?: string;
   readonly llmBaseUrl?: string;
@@ -38,11 +43,14 @@ const VALID_PROVIDERS = new Set(["auto", "mock", "deepseek", "openai"]);
 /** 支持的配置键（含常用别名） */
 export const CONFIG_KEY_ALIASES: Record<string, keyof AppConfig> = {
   provider: "provider",
+  travel_agent_mode: "travelAgentMode",
   deepseek_api_key: "deepseekApiKey",
   deepseek_key: "deepseekApiKey",
   ds_key: "deepseekApiKey",
   amap_api_key: "amapApiKey",
   amap_key: "amapApiKey",
+  searxng_url: "searxngUrl",
+  searxng_engines: "searxngEngines",
   deepseek_model: "deepseekModel",
   ds_model: "deepseekModel",
   llm_api_key: "llmApiKey",
@@ -95,6 +103,13 @@ export class ConfigStore {
     if (field === "provider" && !VALID_PROVIDERS.has(value)) {
       throw new Error(`provider 只能是: ${[...VALID_PROVIDERS].join(" / ")}`);
     }
+    if (field === "travelAgentMode" && !["dual", "single"].includes(value)) throw new Error("travel_agent_mode 只能是 dual / single");
+    if (field === "searxngUrl") {
+      let url: URL;
+      try { url = new URL(value); } catch { throw new Error("searxng_url 必须是 HTTP(S) 地址"); }
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error("searxng_url 必须是无凭据、查询参数的 HTTP(S) 地址");
+    }
+    if (field === "searxngEngines" && !/^[a-zA-Z0-9_, -]{1,200}$/.test(value)) throw new Error("searxng_engines 配置不合法");
 
     const current = await this.load();
     const next = { ...current, [field]: value };
@@ -126,8 +141,9 @@ function validateConfig(raw: unknown): AppConfig {
       : "auto";
 
   const config: Partial<AppConfig> = { provider };
+  if (source.travelAgentMode === "dual" || source.travelAgentMode === "single") (config as { travelAgentMode?: AppConfig["travelAgentMode"] }).travelAgentMode = source.travelAgentMode;
   for (const key of [
-    "deepseekApiKey", "amapApiKey", "deepseekModel", "llmApiKey", "llmBaseUrl", "llmModel",
+    "deepseekApiKey", "amapApiKey", "searxngUrl", "searxngEngines", "deepseekModel", "llmApiKey", "llmBaseUrl", "llmModel",
     "priceIn", "priceCacheIn", "priceOut", "systemPrompt", "budgetYuan",
     "tastePreferences", "maxPromptTokens", "maxTaskTokens", "maxToolCalls", "maxTaskRounds", "taskBudgetYuan",
   ]) {

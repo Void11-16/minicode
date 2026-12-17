@@ -47,6 +47,17 @@ test("明确参观参数别名归一化后共享缓存；冲突地点拒绝，�
   assert.equal(calls, 1, "纠正前后的同一请求不应重复联网");
   await assert.rejects(() => registry.execute("get_place_visit_info", '{"place":"故宫","query":"天坛"}'), /TOOL_ARGUMENT_ALIAS_CONFLICT/); assert.equal(calls, 1);
   await assert.rejects(() => registry.execute("get_place_visit_info", '{"query":"故宫","fields":["random"]}'), /VISIT_INFO_FIELDS_INVALID/);
+  changes.length = 0;
+  await registry.execute("get_place_visit_info", JSON.stringify({ location: "应县木塔", city: "朔州", fields: ["location", "opening_hours", "duration", "ticket_price"] }), {
+    workspace: root, destination: "大同", onArgumentsPrepared: (_args, corrections) => changes.push(...corrections),
+  });
+  assert.equal(effective.place, "应县木塔");
+  assert.equal(effective.city, "朔州");
+  assert.deepEqual(effective.fields, ["hours", "visit_duration"]);
+  assert.ok(changes.includes("location→place"));
+  assert.ok(changes.some((change) => /ticket_price.*未核验/.test(change)));
+  await assert.rejects(() => registry.execute("get_place_visit_info", '{"place":"应县木塔","fields":["ticket_price"]}'), /VISIT_INFO_FIELDS_INVALID.*ticket_price/);
+  assert.equal(calls, 2);
 });
 
 test("JSON编码的字符串数组可无损转换，真实需求、落盘与Session一致", async (t) => {

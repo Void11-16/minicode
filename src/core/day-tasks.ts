@@ -9,6 +9,7 @@ import { requiredVisitCoverage, requiredVisitMatches, sameVisitName } from "../t
 import { ToolValidationError } from "./tool-error.ts";
 import { itemEndMinutes } from "../tools/itinerary-timeline.ts";
 import { timeToMinutes } from "../tools/itinerary-schema.ts";
+import { hasRevisionIntent, revisionRequestText } from "./travel-revision.ts";
 
 export const DAY_TASK_MAX_ATTEMPTS = 2;
 export const DAY_TASK_ROUNDS = 8;
@@ -42,6 +43,7 @@ export interface DayPlanningScope {
   readonly title: string;
   readonly layer?: PlanningLayer;
   readonly goal_name?: string;
+  readonly meal_only?: boolean;
   readonly date: string;
   readonly locked_dates: readonly string[];
   readonly day_number?: number;
@@ -50,6 +52,7 @@ export interface DayPlanningScope {
 }
 
 const ADD_VISIT = /(?:追加|补上|补充|[加补](?:上|个|一个|几个|一处|几处|一些|些|点|入|安排)|增加|多(?:安排|排|去)|再(?:安排|排|去|加)).{0,18}(?:景点|地方|去处|逛|参观|游览|活动|公园|博物馆|长城)|第\s*[一二三四五六七八九十两\d]+\s*天.{0,30}(?:追加|加上|加入|增加|多安排|再加|再安排)/;
+const CHANGE_DAY_REQUIREMENTS = /(?:第\s*[一二三四五六七八九十两\d]+\s*天|\bday\s*\d+|\d{4}-\d{2}-\d{2}|最后一天)[^。！？\n]{0,40}(?:最晚|最早|前结束|前到|后出发|前出发|早点(?:返回|回|休息|结束)|放轻松|轻松[一点些]|留白|只(?:玩|排|安排|去)|最多|返程)/i;
 
 export function taskDates(state: TravelState): string[] {
   const brief = state.brief, plan = state.itinerary;
@@ -82,7 +85,7 @@ export function reconcileDayTasks(state: TravelState, previous = state.itinerary
     const dateLayers: (PlanningLayer | undefined)[] = layers ? ["feasibility", "schedule", ...(budgetTask ? ["budget" as const] : [])] : [undefined];
     return dateLayers.map((layer): DayTask => {
     const old = current?.find((task) => task.date === date && task.layer === layer);
-    const saved = layer === "feasibility" ? detail?.feasibility === "checked" : layer === "schedule" ? detail?.schedule === "ready"
+    const saved = layer === "feasibility" ? detail?.feasibility === "checked" || detail?.research_complete === true : layer === "schedule" ? detail?.schedule === "ready"
       : layer === "budget" ? !detail?.budget_gaps?.length
       : state.itinerary?.daySummaries?.some((day) => day.date === date && day.materialized === true);
     const changed = old?.input_signature && old.input_signature !== detail?.signature;
@@ -128,7 +131,7 @@ export function extendDayTaskAttempts(state: TravelState, budget: CumulativeTool
   }
 }
 /** 单日软额度只影响该日，先遍历所有未尝试日期，再重试失败日；硬总预算始终累计。 */
-export function selectDayTask(state: TravelState, budget: CumulativeToolBudget): { state: TravelState; task?: DayTask } {
+export function selectDayTask(state: TravelState, budget: CumulativeToolBudget, canWork: (task: DayTask) => boolean = () => true): { state: TravelState; task?: DayTask } {
   let tasks = reconcileDayTasks(state);
   budget.dayTaskAttemptBaselines ??= new Map();
   for (const task of tasks) {
@@ -136,13 +139,14 @@ export function selectDayTask(state: TravelState, budget: CumulativeToolBudget):
     if (!budget.dayTaskAttemptBaselines.has(key)) budget.dayTaskAttemptBaselines.set(key, task.attempts - (task.status === "active" ? 1 : 0));
   }
   const allowed = (task: DayTask) => task.attempts < budget.dayTaskAttemptBaselines!.get(taskBudgetKey(state, task))! + taskAttemptLimit(task);
-  const verifyPending = tasks.some((t) => t.layer === "feasibility" && t.status !== "saved" && (t.status === "active" || allowed(t)));
-  const requiredPending = tasks.some((t) => t.layer === "required" && t.status !== "saved" && (t.status === "active" || allowed(t)));
+  const pending = (task: DayTask) => canWork(task) && task.status !== "saved" && (task.status === "active" || allowed(task));
+  const verifyPending = tasks.some((t) => t.layer === "feasibility" && pending(t));
+  const requiredPending = tasks.some((t) => t.layer === "required" && pending(t));
   const missingSchedule = (t: DayTask) => t.layer === "schedule" && state.itinerary?.planningLayers?.days.find((day) => day.date === t.date)?.schedule === "missing";
-  const coveragePending = tasks.some((t) => missingSchedule(t) && t.status !== "saved" && (t.status === "active" || allowed(t)));
-  const schedulePending = tasks.some((t) => t.layer === "schedule" && t.status !== "saved" && (t.status === "active" || allowed(t)));
-  const eligible = (t: DayTask) => coveragePending ? missingSchedule(t) : requiredPending ? t.layer === "required"
-    : verifyPending ? t.layer === "feasibility" : !schedulePending || t.layer !== "budget";
+  const coveragePending = tasks.some((t) => missingSchedule(t) && pending(t));
+  const schedulePending = tasks.some((t) => t.layer === "schedule" && pending(t));
+  const eligible = (t: DayTask) => canWork(t) && (coveragePending ? missingSchedule(t) : requiredPending ? t.layer === "required"
+    : verifyPending ? t.layer === "feasibility" : !schedulePending || t.layer !== "budget");
   tasks = tasks.map((task) => task.status === "active" && !eligible(task) ? { ...task, status: "pending" } : task);
   let task = tasks.find((t) => t.status === "active" && eligible(t));
   if (!task) {
@@ -164,12 +168,17 @@ export function blockDayTask(state: TravelState, date: string, reason: string): 
 }
 export function activeDayTask(state: TravelState | undefined): DayTask | undefined { return state?.itinerary?.dayTasks?.find((task) => task.status === "active"); }
 export function dayTaskScope(state: TravelState | undefined, date?: string): DayPlanningScope | undefined {
-  return state?.itinerary && date ? { title: state.itinerary.title, layer: activeDayTask(state)?.layer, goal_name: activeDayTask(state)?.goal_name, date, day_number: taskDates(state).indexOf(date) + 1, locked_dates: state.itinerary.planningLayers ? state.itinerary.daySummaries?.flatMap((day) => day.date && day.date !== date ? [day.date] : []) ?? [] : state.itinerary.daySummaries?.flatMap((day) => day.materialized === true && day.date ? [day.date] : []) ?? [] } : undefined;
+  if (!state?.itinerary || !date) return undefined;
+  const task = activeDayTask(state);
+  const gaps = state.itinerary.planningLayers?.days.find(day => day.date === date)?.budget_gaps ?? [];
+  const mealOnly = task?.layer === "budget" && gaps.length > 0 && gaps.every(gap => gap === "补午餐候选" || gap === "补晚餐候选");
+  return { title: state.itinerary.title, layer: task?.layer, goal_name: task?.goal_name, date, ...(mealOnly ? { meal_only: true } : {}), day_number: taskDates(state).indexOf(date) + 1,
+    locked_dates: state.itinerary.planningLayers ? state.itinerary.daySummaries?.flatMap((day) => day.date && day.date !== date ? [day.date] : []) ?? [] : state.itinerary.daySummaries?.flatMap((day) => day.materialized === true && day.date ? [day.date] : []) ?? [] };
 }
 export function isExplicitPlanEdit(input: string): boolean {
   if (/评测自动续跑/.test(input)) return false;
   if (/重新规划|重做行程|重新生成/.test(input)) return true;
-  return ADD_VISIT.test(input) && (requestedTravelDays(input).length > 0 || /\d{4}-\d{2}-\d{2}/.test(input)) ||
+  return hasRevisionIntent(input) || ADD_VISIT.test(input) && (requestedTravelDays(input).length > 0 || /\d{4}-\d{2}-\d{2}/.test(input)) ||
     /^(?:请|帮我|麻烦)?(?:把|将).{0,40}(?:改|换成|删除|调整|替换|缩短)/.test(input) || /修改需求|更新需求|更改需求/.test(input) || /^(?:请|帮我|麻烦|把|将|我想|我需要)?\s*(?:修改|修复|修订|重排|调整|替换|删除|调换|缩短)/.test(input) || /第\s*[一二三四五六七八九十两\d]+\s*天.{0,20}(?:改为|换成|调整|删除|修改|缩短)/.test(input);
 }
 
@@ -183,12 +192,16 @@ export function requestedTravelDays(input: string): number[] {
 }
 
 export function localDayEditScope(state: TravelState | undefined, input: string): DayPlanningScope | undefined {
+  input = revisionRequestText(input);
   const plan = state?.itinerary;
-  if (!state || !plan || !isExplicitPlanEdit(input) || /重新规划|重做行程|重新生成|修改需求|更新需求|更改需求/.test(input)) return undefined;
+  const changeRequirements = CHANGE_DAY_REQUIREMENTS.test(input) && !/[？?]|(?:是否|能否|为什么|有没有)/.test(input);
+  if (!state || !plan || !isExplicitPlanEdit(input) && !changeRequirements || /重新规划|重做行程|重新生成/.test(input)
+    || !changeRequirements && /修改需求|更新需求|更改需求/.test(input)) return undefined;
   const dates = taskDates(state);
   const requested = requestedTravelDays(input);
   const literal = [...input.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)].map(([date]) => date);
-  const candidates = new Set([...literal, ...requested.map((day) => dates[day - 1] ?? plan.daySummaries?.find((entry) => entry.day === day)?.date)]);
+  const last = /最后一天|末日/.test(input) ? dates.at(-1) ?? plan.daySummaries?.at(-1)?.date : undefined;
+  const candidates = new Set([...literal, ...requested.map((day) => dates[day - 1] ?? plan.daySummaries?.find((entry) => entry.day === day)?.date), ...(last ? [last] : [])]);
   const date = candidates.size === 1 ? [...candidates][0] : undefined;
   if (!date || !dates.includes(date) && !plan.daySummaries?.some((entry) => entry.date === date)) return undefined;
   const requestedChange = /^(?:可以|同意|确认|请(?:把|将)?|帮我(?:把|将)?|把|将|允许).{0,32}(?:缩短|压缩|缩减|减少|延长|删掉|删除|去掉|取消|替换|换成|调换|改为|推迟|提前|重排)/.test(input)
@@ -204,10 +217,51 @@ export function dayTaskHistory(history: readonly PromptMessage[], boundary: stri
   history.forEach((m, index) => { if (m.role === "system" && m.content === boundary) start = index; });
   return [...requests.filter((m) => m.role === "user"), ...history.slice(start >= 0 ? start + 1 : history.length).filter((m) => m.role !== "user")];
 }
+const SPLIT_SAVE_TOOLS = new Set(["save_itinerary_outline", "save_itinerary_day", "edit_itinerary", "repair_itinerary"]);
+
+function scopedSplitDefinition(tool: ToolDefinition, scope: DayPlanningScope): ToolDefinition {
+  const properties = tool.parameters.properties as Record<string, any>;
+  if (tool.name === "save_itinerary_outline") {
+    const outline = properties.outline as { items?: { properties?: Record<string, unknown> } } | undefined;
+    return {
+      ...tool,
+      description: scope.layer === "required"
+        ? `为必去「${scope.goal_name}」识别真实实体，并在${scope.date}的outline明确预留；保留其他必去和其他日期，预留不算完成。`
+        : scope.layer === "feasibility" ? `只在${scope.date}的outline替换地点身份/开放冲突项；未知保留待确认。`
+        : `只在${scope.date}的outline调整景点；已有日程保留到替代方案校验通过。`,
+      parameters: { ...tool.parameters, additionalProperties: false, properties: {
+        title: properties.title, expected_revision: properties.expected_revision,
+        outline: { ...outline, minItems: 1, maxItems: 1, items: { ...outline?.items, properties: { ...outline?.items?.properties, date: { type: "string", enum: [scope.date] } } } },
+      }, required: ["title", "outline"] },
+    };
+  }
+  if (tool.name === "save_itinerary_day") {
+    const schedule = properties.schedule as { properties?: Record<string, unknown> } | undefined;
+    return { ...tool, description: `只保存${scope.date}的实际时间线；保留其他日期。`,
+      parameters: { ...tool.parameters, additionalProperties: false, properties: {
+        title: properties.title, expected_revision: properties.expected_revision,
+        ...(schedule ? { schedule: { ...schedule, properties: { ...schedule.properties, date: { type: "string", enum: [scope.date] } } } } : {}),
+      }, required: ["title", "schedule"] } };
+  }
+  if (tool.name === "edit_itinerary") {
+    const edits = properties.edits as { items?: { properties?: Record<string, unknown> } } | undefined;
+    return { ...tool, description: `只局部修改${scope.date}的已保存条目；保留其他日期。`,
+      parameters: { ...tool.parameters, additionalProperties: false, properties: {
+        title: properties.title, expected_revision: properties.expected_revision,
+        edits: { ...edits, items: { ...edits?.items, properties: { ...edits?.items?.properties, date: { type: "string", enum: [scope.date] }, to_date: { type: "string", enum: [scope.date] } } } },
+      }, required: ["title", "edits"] } };
+  }
+  return { ...tool, description: `只对${scope.date}做本地路线补段/顺延修复；复用已有路线证据。`,
+    parameters: { ...tool.parameters, additionalProperties: false, properties: {
+      title: properties.title, expected_revision: properties.expected_revision,
+      repair_routes: { type: "array", minItems: 1, maxItems: 1, items: { type: "string", enum: [scope.date] } },
+    }, required: ["title", "repair_routes"] } };
+}
 export function dayTaskDefinitions(definitions: readonly ToolDefinition[], scope: DayPlanningScope): ToolDefinition[] {
-  return definitions.filter((tool) => !["bash", "write_file", "edit_file", "save_travel_brief"].includes(tool.name)
+  return definitions.filter((tool) => !["bash", "write_file", "edit_file"].includes(tool.name) && (tool.name !== "save_travel_brief" || scope.edit === "update")
     && !(scope.layer === "feasibility" && tool.name === "plan_day_routes")
-    && (scope.layer !== "required" || ["search_attractions", "load_itinerary", "save_itinerary", "read_file", "find_tools", "list_tools", "activate_tools", "deactivate_tools"].includes(tool.name))).map((tool) => {
+    && (scope.layer !== "required" || ["search_attractions", "load_itinerary", "save_itinerary", "save_itinerary_outline", "read_file", "find_tools", "list_tools", "activate_tools", "deactivate_tools"].includes(tool.name))).map((tool) => {
+    if (SPLIT_SAVE_TOOLS.has(tool.name)) return scopedSplitDefinition(tool, scope);
     if (scope.layer === "required" && tool.name === "search_attractions") return { ...tool, description: `定向识别必去「${scope.goal_name}」的主实体；不以附近子点或同区域其他地点代替。`, parameters: { ...tool.parameters, properties: { ...tool.parameters.properties as Record<string, unknown>, location: { type: "string", enum: [scope.goal_name] } } } };
     if (tool.name === "load_itinerary") {
       const { day: _day, ...properties } = tool.parameters.properties as Record<string, unknown>;
@@ -216,17 +270,29 @@ export function dayTaskDefinitions(definitions: readonly ToolDefinition[], scope
     if (tool.name !== "save_itinerary") return tool;
     const properties = tool.parameters.properties as Record<string, unknown>;
     const schedule = properties.schedule as { properties?: Record<string, unknown> } | undefined;
+    // 专用修复工具只暴露schedules/edits等；宿主不能凭空加入它不接受的days/outline/merge。
+    if (scope.edit && properties.schedules) {
+      const batch = properties.schedules as { items?: { properties?: Record<string, unknown> } };
+      return { ...tool, parameters: { ...tool.parameters, properties: { ...properties,
+        title: { ...properties.title as object, enum: [scope.title] },
+        ...(schedule ? { schedule: { ...schedule, properties: { ...schedule.properties, date: { type: "string", enum: [scope.date] } } } } : {}),
+        schedules: { ...batch, maxItems: 1, items: { ...batch.items, properties: { ...batch.items?.properties, date: { type: "string", enum: [scope.date] } } } },
+        repair_routes: { type: "array", maxItems: 1, items: { type: "string", enum: [scope.date] } },
+      } } };
+    }
     const safeDefaults = { merge: { type: "boolean", const: true }, strict: { type: "boolean", const: false } };
     const days = properties.days as Record<string, unknown> | undefined;
     const item = days?.items as { properties?: Record<string, unknown> } | undefined;
     const outline = properties.outline as { items?: { properties?: Record<string, unknown> } } | undefined;
     const scopedOutline = { ...outline, minItems: 1, maxItems: 1, items: { ...outline?.items, properties: { ...outline?.items?.properties, date: { type: "string", enum: [scope.date] } } } };
     if (scope.layer === "feasibility" || scope.layer === "required") return { ...tool, description: scope.layer === "required" ? `为必去「${scope.goal_name}」识别真实实体，并在${scope.date}的outline明确预留。必须保留其他必去及其他日期。预留不算完成，不生成详细days。` : `核验${scope.date}的地点身份和开放/闭馆；必要时只替换当前日期outline，未知如实保留。不要排具体时间和交通。`, parameters: { ...tool.parameters, additionalProperties: false, properties: { ...safeDefaults, title: properties.title, outline: scopedOutline, expected_revision: properties.expected_revision }, required: ["title", "outline"] } };
-    if (scope.layer === "budget") return { ...tool, description: `只补${scope.date}预算缺项。用days的单日增量添加餐厅候选或用已有ID更新费用；需要补酒店并重算路线时用schedule，保留本日已选景点。`,
+    if (scope.layer === "budget") return { ...tool, description: scope.meal_only
+      ? `只用days为${scope.date}添加本餐段已核实的meal候选。每家一个条目，带name、subtype和evidence_id。候选自选，不需要time，不重排日程。`
+      : `只补${scope.date}餐饮和住宿缺项。用days的单日增量添加餐厅候选或用已有ID更新费用；需要补酒店并重算路线时用schedule，保留本日已选景点。`,
       parameters: { ...tool.parameters, additionalProperties: false, properties: { ...safeDefaults, title: properties.title, expected_revision: properties.expected_revision,
-        ...(schedule ? { schedule: { ...schedule, properties: { ...schedule.properties, date: { type: "string", enum: [scope.date] } } } } : {}),
+        ...(schedule && !scope.meal_only ? { schedule: { ...schedule, properties: { ...schedule.properties, date: { type: "string", enum: [scope.date] } } } } : {}),
         days: { ...days, minItems: 1, maxItems: 1, items: { ...item, required: ["date", "items"], properties: { ...item?.properties, date: { type: "string", enum: [scope.date] } } } },
-      }, required: ["title"] } };
+      }, required: scope.meal_only ? ["title", "days"] : ["title"] } };
     return { ...tool, description: scope.edit === "append_visit"
       ? `只给${scope.date}追加景点。schedule.visits按顺序提供旧景点和新增景点，旧景点省略duration_min以继承原时长，保留固定预约。若候选放不下，试另一个候选；有取舍时询问用户。`
       : scope.edit ? `只修改${scope.date}的用户指定内容。保留其他日期，用schedule、days或edits保存实际修改。`
@@ -239,17 +305,37 @@ export function dayTaskDefinitions(definitions: readonly ToolDefinition[], scope
 }
 export function dayTaskCallIssue(name: string, args: Record<string, unknown>, scope: DayPlanningScope): string | undefined {
   if (scope.layer === "required") {
-    if (!["search_attractions", "load_itinerary", "save_itinerary", "read_file", "find_tools", "list_tools", "activate_tools", "deactivate_tools"].includes(name)) return `当前仅识别并预留必去「${scope.goal_name}」；其他日期会按独立任务继续。`;
+    if (!["search_attractions", "load_itinerary", "save_itinerary", "save_itinerary_outline", "read_file", "find_tools", "list_tools", "activate_tools", "deactivate_tools"].includes(name)) return `当前仅识别并预留必去「${scope.goal_name}」；其他日期会按独立任务继续。`;
     if (name === "search_attractions" && (typeof args.location !== "string" || !requiredVisitMatches(scope.goal_name!, args.location, typeof args.city === "string" ? args.city : undefined))) return `请定向search_attractions(location=${JSON.stringify(scope.goal_name)})识别该必去，不能改搜全城或周边无关地点。`;
   }
   if (name === "load_travel_brief" && args.title !== scope.title) return "当前日期只使用对应行程的需求版本。";
-  if (name === "save_travel_brief") return "当前需求已固定；补天时不能自行更改用户需求、缩短天数或清空必去目标。";
+  if (name === "save_travel_brief" && scope.edit !== "update") return "当前需求已固定；补天时不能自行更改用户需求、缩短天数或清空必去目标。";
   if (["bash", "write_file", "edit_file"].includes(name)) return "补天阶段不直接读写整份行程文件，请用save_itinerary只提交当前日期。";
   if (name === "read_file" && typeof args.path === "string" && /(?:^|\/)plans\//.test(args.path)) return "已保存日期固定，所需景点占用和相邻日期边界已提供；局部读取使用load_itinerary当前日期。";
   if (name === "load_itinerary" && (args.date !== undefined && args.date !== scope.date || args.day !== undefined && args.day !== scope.day_number)) return `当前只处理${scope.date}；已保存日期只保留共享摘要，不展开重读。`;
   if (name === "load_itinerary" && args.summary === false && args.date === undefined && args.day === undefined) return `只展开当前${scope.date}，不要读取整份行程。`;
   if (scope.layer === "feasibility" && name === "plan_day_routes") return "当前先核验地点与开放可行性，具体交通与时间在下一层处理。";
   if (name === "validate_itinerary" && (scope.layer === "required" || scope.layer === "feasibility")) return "当前层进度由程序校验，完整strict留到详细时间与路线完成后。";
+  if (name === "save_itinerary_outline") {
+    if ((scope.layer === "required" || scope.layer === "feasibility") && args.outline === undefined) return "当前层只提交当前日期outline。";
+    const outline = Array.isArray(args.outline) ? args.outline as { date?: unknown }[] : [];
+    if (outline.some((day) => day?.date !== scope.date) || outline.length === 0) return `当前只处理${scope.date}的outline，不能修改其他日期。`;
+  }
+  if (name === "save_itinerary_day") {
+    if (scope.layer === "required" || scope.layer === "feasibility") return "当前层只处理outline，详细日程留到时间路线层。";
+    const schedule = args.schedule as { date?: unknown } | undefined;
+    if (schedule?.date !== scope.date) return `当前只保存${scope.date}的单日时间线。`;
+  }
+  if (name === "edit_itinerary") {
+    if (scope.layer === "required" || scope.layer === "feasibility") return "当前层只处理outline，局部修改留到已保存日期。";
+    const edits = Array.isArray(args.edits) ? args.edits as { date?: unknown; to_date?: unknown }[] : [];
+    if (edits.some((edit) => edit?.date !== scope.date || (edit.to_date !== undefined && edit.to_date !== scope.date))) return `当前只修改${scope.date}的条目。`;
+  }
+  if (name === "repair_itinerary") {
+    if (scope.layer === "required" || scope.layer === "feasibility") return "当前层只处理outline，路线修复留到时间路线层。";
+    const dates = Array.isArray(args.repair_routes) ? args.repair_routes as unknown[] : [];
+    if (dates.length !== 1 || dates[0] !== scope.date) return `当前只修复${scope.date}的路线。`;
+  }
   return undefined;
 }
 export function assertDayTaskSave(saved: Itinerary | null, plan: Itinerary, scope: DayPlanningScope | undefined, args: Record<string, unknown>, evidenceBound = false): void {
@@ -260,6 +346,24 @@ export function assertDayTaskSave(saved: Itinerary | null, plan: Itinerary, scop
   if (scope.layer === "budget") {
     const visitNames = (input: Itinerary | null) => input?.days.find((day) => day.date === scope.date)?.items.filter((item) => item.type === "visit").map((item) => item.name);
     if (JSON.stringify(visitNames(saved)) !== JSON.stringify(visitNames(plan))) fail("补预算时保留本日已选景点");
+  }
+  if (scope.meal_only) {
+    const before = saved?.days.find(day => day.date === scope.date);
+    const after = plan.days.find(day => day.date === scope.date);
+    if (!before || !after) return fail("补餐饮候选需要保留本日安排");
+    if (!evidenceBound) {
+      const permitted = new Set(["title", "days", "expected_revision", "merge", "strict"]);
+      const patch = Array.isArray(args.days) && args.days.length === 1 ? args.days[0] : undefined;
+      if (Object.keys(args).some(key => !permitted.has(key)) || args.merge === false || patch?.date !== scope.date
+        || !Array.isArray(patch?.items) || patch.items.length === 0 || Object.keys(patch).some(key => key !== "date" && key !== "items")
+        || patch.items.some((item: Record<string, unknown> | null) => item?.type !== "meal" || item.time !== undefined || item.end_time !== undefined || item.planned_duration_min !== undefined)) {
+        fail("仅通过本日days增量提交不带时间的餐厅候选");
+      }
+      const items = (day: ItineraryDay) => day.items.filter(item => item.type !== "meal");
+      if (JSON.stringify(items(before)) !== JSON.stringify(items(after)) || JSON.stringify(before.schedule_input) !== JSON.stringify(after.schedule_input)
+        || before.available_start !== after.available_start || before.available_end !== after.available_end) fail("补餐饮候选不能改变现有时间线");
+    } else if (after.items.some(item => item.type === "meal" && !before.items.some(old => old.id === item.id)
+      && (!item.evidence_verified || !item.evidence_id || item.subtype !== "lunch" && item.subtype !== "dinner"))) fail("新增午餐或晚餐候选必须有餐厅检索证据");
   }
   if (scope.layer === "required" && evidenceBound && !plan.outline?.find((day) => day.date === scope.date)?.visits.some((visit) => requiredVisitCoverage(scope.goal_name!, visit, plan.constraints?.destination))) throw new ToolValidationError([{ code: "REQUIRED_VISIT_RESERVATION_MISSING", path: "outline", message: `当前任务必须在${scope.date}明确预留必去「${scope.goal_name}」。`, hint: "使用原始目标名或有证据的主景点覆盖关系；附近子点、备注或排除理由不能替代必去。" }]);
   if (scope.layer === "required" && evidenceBound) for (const goal of saved?.required_visit_goals ?? []) {

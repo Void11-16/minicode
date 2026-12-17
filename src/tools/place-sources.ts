@@ -3,8 +3,8 @@ import { annotateToolCall, observePageError, observeProviderError } from "../cor
 import type { ToolContext } from "./tool.ts";
 import { cancellableFetch } from "./travel-request.ts";
 import { OPENING_FIELDS, sourceKind, type OpeningField, type OpeningSource } from "./opening-facts.ts";
-import { isOpeningVenueTitle, matchesOpeningCandidate, mentionsOpeningPlace, scopeOpeningCampus } from "./opening-place.ts";
-import { isSearchChallenge, openingArticle, openingPageSnippet, readOpeningPage, openingNavigationLinks } from "./opening-page.ts";
+import { isOpeningVenueTitle, matchesOpeningCandidate, mentionsOpeningPlace, openingLocationConflict, scopeOpeningCampus } from "./opening-place.ts";
+import { isSearchChallenge, openingArticle, openingPageLines, openingPageSnippet, readOpeningPage, openingNavigationLinks } from "./opening-page.ts";
 import { OpeningPageFetchError, fetchPublicOpeningPage, openingPageUrl } from "./opening-page-fetch.ts";
 import { cleanHtml, isSearchPage, is360Redirect, queryVariants, filterPlaceSources, OPENING_SEARCH_ENGINES, SEARCH_ENGINES } from "./place-search.ts";
 import { extractDurationHints, MAX_DURATION_HINTS, placeTokens, type DurationHint } from "./visit-duration.ts";
@@ -12,11 +12,14 @@ import { extractDurationHints, MAX_DURATION_HINTS, placeTokens, type DurationHin
 /** 两个领域工具共享搜索接口，适配器自身也必须有界，不能隐藏无限重试。 */
 export interface PlaceSearchProvider {
   readonly name: string;
+  readonly available?: () => boolean;
   search(query: string, options: { readonly maxResults: number; readonly signal?: AbortSignal }): Promise<readonly OpeningSource[]>;
 }
+export interface PlaceSearchAttempt { readonly provider: string; readonly query: string; readonly status: "returned" | "empty" | "blocked" | "failed" }
 interface Cached<T> { value: T; at: number }
-interface PageSnapshot { title: string; opening?: string; review: string; duration: string[]; links: string[] }
+interface PageSnapshot { title: string; opening?: string; review: string; duration: string[]; links: string[]; identityMatches: boolean }
 interface SearchSnapshot { sources: OpeningSource[]; duration: string[] }
+interface NavigationSource extends OpeningSource { readonly inheritedIdentity?: { readonly origin: string; readonly entity: string } }
 interface Scope {
   cache: Map<string, Cached<SearchSnapshot | PageSnapshot>>;
   sources: Map<string, Cached<OpeningSource[]>>;
@@ -32,7 +35,7 @@ export interface PlaceLookupOptions {
   readonly openingFields: readonly OpeningField[];
   readonly duration: boolean;
   readonly refresh?: boolean;
-  readonly enough: (sources: OpeningSource[], duration: DurationHint[]) => boolean;
+  readonly enough: (sources: OpeningSource[], duration: DurationHint[], searches: readonly PlaceSearchAttempt[]) => boolean;
 }
 export interface PlaceLookupResult {
   sources: OpeningSource[];
@@ -42,6 +45,7 @@ export interface PlaceLookupResult {
   requests: number;
   cacheHits: number;
   observedAt: number;
+  searches: PlaceSearchAttempt[];
 }
 
 const TTL = 30 * 60_000;
@@ -70,7 +74,7 @@ export class PlaceSourceClient {
     if (!budget || (!ctx?.queryAttempts && now - budget.at >= TTL)) { budget = { used: 0, at: now }; scope.budgets.set(entity, budget); }
     const entityBudget = budget;
     if (options.refresh) scope.pageBlocked.delete(entity);
-    const result: PlaceLookupResult = { sources: [], duration: [], errors: [], page_errors: [], requests: 0, cacheHits: 0, observedAt: now };
+    const result: PlaceLookupResult = { sources: [], duration: [], errors: [], page_errors: [], requests: 0, cacheHits: 0, observedAt: now, searches: [] };
     const opening = options.kind === "visit" && options.openingFields.length > 0;
     const request = cancellableFetch(this.fetchFn, ctx?.signal), requestPage = cancellableFetch(this.fetchFn === fetch ? fetchPublicOpeningPage : this.fetchFn, ctx?.signal);
     let searchRequests = 0, pageRequests = 0;
@@ -81,7 +85,7 @@ export class PlaceSourceClient {
       result.requests++; entityBudget.used++;
       if (kind === "search") searchRequests++; else pageRequests++;
     };
-    const enough = () => options.enough(result.sources, result.duration);
+    const enough = () => options.enough(result.sources, result.duration, result.searches);
     const observeDuration = (hints: readonly string[], source: string) => {
       if (!options.duration) return;
       for (const text of hints) if (result.duration.length < MAX_DURATION_HINTS && !result.duration.some((h) => h.text === text)) result.duration.push({ text, source });
@@ -100,10 +104,10 @@ export class PlaceSourceClient {
       result.sources.push(...seed.value); result.cacheHits++; result.observedAt = seed.at;
       for (const source of seed.value) observeDuration(extractDurationHints(source.snippet, MAX_DURATION_HINTS, placeTokens(options.place)), source.engine ?? "web");
     }
-    const visited = new Set<string>(), navigation: OpeningSource[] = [];
-    const enqueueLinks = (source: OpeningSource, links: readonly string[]) => {
+    const visited = new Set<string>(), navigation: NavigationSource[] = [];
+    const enqueueLinks = (source: OpeningSource, links: readonly string[], identity?: NavigationSource["inheritedIdentity"]) => {
       for (const url of links) if (!visited.has(url) && !navigation.some((entry) => entry.url === url)) {
-        navigation.push({ ...source, url, content_kind: "snippet" });
+        navigation.push({ ...source, url, content_kind: "snippet", inheritedIdentity: identity });
       }
     };
     const readSource = async (): Promise<boolean> => {
@@ -148,10 +152,24 @@ export class PlaceSourceClient {
             const html = await readOpeningPage(response);
             if (isSearchChallenge(html, url.href)) { observeProviderError("opening-page", "CAPTCHA"); result.errors.push("正文需要访问验证"); continue; }
             const article = openingArticle(html);
-            page = { title: cleanHtml(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? ""),
+            if (opening && openingLocationConflict(cleanHtml(article), options.city)) { result.errors.push("正文声明的地点城市与查询城市不符"); continue; }
+            const pageTitle = cleanHtml(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "");
+            const text = cleanHtml(article);
+            page = { title: pageTitle,
+              identityMatches: mentionsOpeningPlace(`${pageTitle}\n${text}`, options.place, options.city)
+                || Boolean(scopeOpeningCampus(pageTitle, openingPageLines(article).join("\n"), options.place, options.city)?.campus),
               opening: openingPageSnippet(article, 4000, { name: options.place, city: options.city }), review: cleanHtml(article).slice(0, 4000),
               duration: extractDurationHints(cleanHtml(article), MAX_DURATION_HINTS, placeTokens(options.place)), links: openingNavigationLinks(html, url, OPENING_FIELDS).map((link) => link.href) };
             save(key, page);
+          }
+          const inherited = (source as NavigationSource).inheritedIdentity;
+          const genericTitle = /^(?:开放时间|参观指南|参观须知|观众服务|游客服务|服务指南)\s*$/.test(page.title);
+          const identityMatches = page.identityMatches || Boolean(inherited?.entity === entity && inherited.origin === url.origin && genericTitle);
+          if (opening && !identityMatches) {
+            // 未核实的目录仍可提供同站导航线索，但不能给其正文升级身份。
+            if (page.links.length) enqueueLinks(source, page.links, inherited);
+            else result.errors.push("正文未能确认目标地点身份，保留搜索线索待核实");
+            return true;
           }
           const snippet = opening ? page.opening : page.review;
           const titleMatches = mentionsOpeningPlace(page.title, options.place, options.city);
@@ -160,7 +178,7 @@ export class PlaceSourceClient {
           const pageTitleRelated = opening && matchesOpeningCandidate(page.title, "", options.place, options.city);
           const related = opening && (pageTitleRelated || matchesOpeningCandidate(page.title, snippet ?? "", options.place, options.city)
             || matchesOpeningCandidate(source.title, source.snippet, options.place, options.city));
-          if (belongs || related) enqueueLinks(source, page.links);
+          if (belongs || related) enqueueLinks(source, page.links, identityMatches ? { origin: url.origin, entity } : inherited);
           const title = titleMatches || pageTitleRelated || (!sourceMatches && page.title) ? page.title : source.title;
           const scoped = snippet && opening ? scopeOpeningCampus(title, snippet, options.place, options.city) : undefined;
           if (snippet && (belongs || scoped?.campus) && (!opening || scoped)) result.sources.unshift({ ...source, title,
@@ -193,21 +211,33 @@ export class PlaceSourceClient {
         if (options.kind === "visit") variants.reverse();
         return variants[Math.min(index, variants.length - 1)]!;
       };
-      if (!enough() && this.provider) {
+      if (!enough() && this.provider && this.provider.available?.() === false) {
+        observeProviderError(this.provider.name, "CIRCUIT_OPEN");
+        result.errors.push(`${this.provider.name}: 暂不可用，使用补充搜索`);
+      }
+      if (!enough() && this.provider && this.provider.available?.() !== false) {
         const query = searchQuery(0), key = `provider:${entity}:${query}`, hit = cached<SearchSnapshot>(key);
-        if (hit) { result.sources.push(...hit.value.sources); observeDuration(hit.value.duration, this.provider.name); }
+        if (hit) { result.sources.push(...hit.value.sources); observeDuration(hit.value.duration, this.provider.name); result.searches.push({ provider: this.provider.name, query, status: hit.value.sources.length ? "returned" : "empty" }); }
         else if (hasSearchBudget()) try {
-          count("search"); const sources = (await this.provider.search(query, { maxResults: 5, signal: ctx?.signal })).slice(0, 5).map((s) => ({ ...s, snippet: s.snippet.slice(0, 4000), engine: s.engine ?? this.provider!.name }));
+          count("search");
+          // 先按同一实体规则过滤候选，再截断，避免无关结果占满聚合搜索的前五条。
+          const candidates = await this.provider.search(query, { maxResults: 20, signal: ctx?.signal });
+          result.searches.push({ provider: this.provider.name, query, status: candidates.length ? "returned" : "empty" });
+          const sources = filterPlaceSources([...candidates], options.place, options.city, true, options.kind === "visit")
+            .sort((a, b) => ({ official: 4, government: 3, platform: 2, amap: 1, osm: 1, search: 0 }[sourceKind(b)]
+              - { official: 4, government: 3, platform: 2, amap: 1, osm: 1, search: 0 }[sourceKind(a)]))
+            .slice(0, 5).map((s) => ({ ...s, snippet: s.snippet.slice(0, 4000), engine: s.engine ?? this.provider!.name }));
           const duration = sources.flatMap((s) => extractDurationHints(s.snippet, MAX_DURATION_HINTS, placeTokens(options.place)));
           save(key, { sources, duration }); result.sources.push(...sources); observeDuration(duration, this.provider.name);
-        } catch (error) { ctx?.signal?.throwIfAborted(); result.errors.push(`${this.provider.name}: ${error instanceof Error ? error.message : String(error)}`); }
+        } catch (error) { ctx?.signal?.throwIfAborted(); result.searches.push({ provider: this.provider.name, query, status: "failed" }); result.errors.push(`${this.provider.name}: ${error instanceof Error ? error.message : String(error)}`); }
         if (!enough()) await readNavigation();
       }
       const engines = options.kind === "visit" ? OPENING_SEARCH_ENGINES : SEARCH_ENGINES;
       for (const [index, engine] of engines.entries()) {
         if (enough()) break;
+        const beforeSources = result.sources.length;
         const query = searchQuery(index), key = `search:${engine.name}:${query}`, hit = cached<SearchSnapshot>(key);
-        if (hit) { result.sources.push(...hit.value.sources); observeDuration(hit.value.duration, engine.name); }
+        if (hit) { result.sources.push(...hit.value.sources); observeDuration(hit.value.duration, engine.name); result.searches.push({ provider: engine.name, query, status: hit.value.sources.length ? "returned" : "empty" }); }
         else {
           if (!hasSearchBudget()) break;
           const recent = scope.challenges.get(engine.name);
@@ -232,16 +262,20 @@ export class PlaceSourceClient {
             if (response === undefined) throw new Error("搜索请求未返回");
             const html = await readOpeningPage(response, response.ok ? 2_000_000 : 30_000);
             if (isSearchChallenge(html, response.url)) {
+              result.searches.push({ provider: engine.name, query, status: "blocked" });
               observeProviderError(engine.name, "CAPTCHA"); const at = Date.now(); scope.challenges.set(engine.name, { hits: (recent?.hits ?? 0) + 1, at }); result.errors.push(`${engine.name}: 验证码/访问验证页面`); continue;
             }
-            if (!response.ok) { result.errors.push(`${engine.name}: HTTP ${response.status}`); continue; }
+            if (!response.ok) { result.searches.push({ provider: engine.name, query, status: "failed" }); result.errors.push(`${engine.name}: HTTP ${response.status}`); continue; }
             scope.challenges.delete(engine.name);
             const sources = engine.parse(html).map((s) => ({ ...s, engine: engine.name }));
+            result.searches.push({ provider: engine.name, query, status: sources.length ? "returned" : "empty" });
             const duration = extractDurationHints(cleanHtml(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")), MAX_DURATION_HINTS, placeTokens(options.place));
             save(key, { sources, duration }); result.sources.push(...sources); observeDuration(duration, engine.name);
-          } catch (error) { ctx?.signal?.throwIfAborted(); result.errors.push(`${engine.name}: ${error instanceof Error ? error.message : String(error)}`); continue; }
+          } catch (error) { ctx?.signal?.throwIfAborted(); result.searches.push({ provider: engine.name, query, status: "failed" }); result.errors.push(`${engine.name}: ${error instanceof Error ? error.message : String(error)}`); continue; }
         }
-        if (!enough()) await readNavigation();
+        // 搜索没有带来新的相关候选时，不重读旧候选消耗掉下一搜索源的预算。
+        const newRelevant = filterPlaceSources(result.sources.slice(beforeSources), options.place, options.city, true, options.kind === "visit");
+        if (!enough() && newRelevant.length) await readNavigation();
       }
       while (!enough() && await readSource()) { /* 正文和导航共享同一请求预算。 */ }
       result.sources = filterPlaceSources(result.sources, options.place, options.city, false, opening);

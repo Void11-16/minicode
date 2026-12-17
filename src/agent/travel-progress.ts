@@ -88,7 +88,7 @@ export const DEFER_OPTIONAL_EVIDENCE_AFTER = 8;
 export const MAX_DELIVERY_STAGNATION = 20;
 export const MAX_REDUNDANT_CALLS_BEFORE_REPAIR = 6;
 export const MAX_REDUNDANT_ROUNDS = 3;
-export const REPAIR_TOOL_NAMES: ReadonlySet<string> = new Set(["save_itinerary", "load_itinerary", "validate_itinerary", "plan_day_routes", "read_file"]);
+export const REPAIR_TOOL_NAMES: ReadonlySet<string> = new Set(["save_itinerary", "save_itinerary_outline", "save_itinerary_day", "edit_itinerary", "repair_itinerary", "load_itinerary", "validate_itinerary", "plan_day_routes", "read_file"]);
 /** 收敛阶段保留参观硬约束资料；显式体验需求和严格餐饮仍可查询口碑。 */
 export function isDeferredEvidenceCall(name: string, _argumentsJson: string, strictMeals: boolean, allowReviews = false): boolean {
   if (name === "search_restaurants") return !strictMeals;
@@ -150,7 +150,7 @@ export function basicLayerActive(state: TravelState | undefined): boolean {
   return (progress.expected ?? 0) > 1 && !progress.outlineReady && (state.itinerary?.dayCount ?? 0) === 0;
 }
 export function basicLayerCallIssue(name: string, discoveryCalls: number): string | undefined {
-  if (["save_itinerary", "load_itinerary", "save_travel_brief", "activate_tools", "deactivate_tools", "find_tools", "list_tools"].includes(name)) return undefined;
+  if (["save_itinerary", "save_itinerary_outline", "load_itinerary", "save_travel_brief", "activate_tools", "deactivate_tools", "find_tools", "list_tools"].includes(name)) return undefined;
   if (name === "search_attractions" && discoveryCalls < 3) return undefined;
   return "当前先交付覆盖全部日期、必去点和跨日去重的outline基础安排。已知候选已提供；开放资料、住宿餐饮、时间和路线分层后处理，不再读取大归档或重搜。";
 }

@@ -139,7 +139,7 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 
 相关验证见 `test/agent-tools.test.ts`、`test/runtime.test.ts`、`test/tool-budget.test.ts`。
 
-源码入口：[Agent Loop](/Users/coolbloodfrog/minicode/src/agent/agent.ts:242)、[Runtime](/Users/coolbloodfrog/minicode/src/runtime/runtime.ts:171)、[累计预算](/Users/coolbloodfrog/minicode/src/core/execution-budget.ts:44)、[续期评估](/Users/coolbloodfrog/minicode/src/runtime/tool-budget.ts:79)。
+源码入口：[Agent Loop](../src/agent/agent.ts)、[Runtime](../src/runtime/runtime.ts)、[累计预算](../src/core/execution-budget.ts)、[续期评估](../src/runtime/tool-budget.ts)。
 
 ## 三、上下文管理：让模型看到足够的信息，同时避免历史无限增长
 
@@ -225,7 +225,7 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 
 相关验证见 `test/context-policy.test.ts`、`test/epoch.test.ts`、`test/read-progress.test.ts`、`test/itinerary-overview.test.ts`。
 
-源码入口：[完整输入计量](/Users/coolbloodfrog/minicode/src/context/request.ts:10)、[工具结果处理](/Users/coolbloodfrog/minicode/src/agent/tool-output.ts:43)、[Session](/Users/coolbloodfrog/minicode/src/core/session.ts:225)、[Epoch](/Users/coolbloodfrog/minicode/src/context/epoch.ts:180)、[全局概览](/Users/coolbloodfrog/minicode/src/tools/itinerary-overview.ts:13)。
+源码入口：[完整输入计量](../src/context/request.ts)、[工具结果处理](../src/agent/tool-output.ts)、[Session](../src/core/session.ts)、[Epoch](../src/context/epoch.ts)、[全局概览](../src/tools/itinerary-overview.ts)。
 
 ## 四、工具可靠性：减少重复工作，并区分不同性质的失败
 
@@ -306,7 +306,7 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 
 相关验证见 `test/tool-diagnostics.test.ts`、`test/discovery-pool.test.ts`、`test/travel-review-fixes.test.ts`、`test/amap.test.ts`、`test/amap-rate-gate.test.ts`。
 
-源码入口：[ToolRegistry](/Users/coolbloodfrog/minicode/src/tools/tool.ts:176)、[查询规范化](/Users/coolbloodfrog/minicode/src/tools/travel-query.ts:22)、[证据仓库](/Users/coolbloodfrog/minicode/src/tools/travel-evidence.ts:92)、[高德请求](/Users/coolbloodfrog/minicode/src/tools/amap.ts:192)、[跨进程闸门](/Users/coolbloodfrog/minicode/src/tools/amap-rate-gate.ts:10)。
+源码入口：[ToolRegistry](../src/tools/tool.ts)、[查询规范化](../src/tools/travel-query.ts)、[证据仓库](../src/tools/travel-evidence.ts)、[高德请求](../src/tools/amap.ts)、[跨进程闸门](../src/tools/amap-rate-gate.ts)。
 
 ## 五、状态一致性：支持分批保存和局部修改，保持整份行程一致
 
@@ -401,7 +401,7 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 
 相关验证见 `test/itinerary.test.ts`、`test/travel-state.test.ts`、`test/visit-ownership.test.ts`、`test/route-contract.test.ts`、`test/planning-workflow.test.ts`、`test/itinerary-edit-errors.test.ts`，还应结合 Web 的版本冲突路径查看。
 
-源码入口：[保存入口](/Users/coolbloodfrog/minicode/src/tools/itinerary.ts:51)、[增量合并与版本检查](/Users/coolbloodfrog/minicode/src/tools/itinerary.ts:195)、[局部编辑](/Users/coolbloodfrog/minicode/src/tools/itinerary-planning.ts:67)、[重游授权](/Users/coolbloodfrog/minicode/src/tools/repeat-visit-policy.ts:31)、[文件锁](/Users/coolbloodfrog/minicode/src/tools/plan-files.ts:16)。
+源码入口：[保存入口](../src/tools/itinerary.ts)、[增量合并与版本检查](../src/tools/itinerary.ts)、[局部编辑](../src/tools/itinerary-planning.ts)、[重游授权](../src/tools/repeat-visit-policy.ts)、[文件锁](../src/tools/plan-files.ts)。
 
 ## 六、数据处理：把外部描述变成有类型、有单位、有来源的信息
 
@@ -495,7 +495,7 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 
 相关验证见 `test/opening-facts.test.ts`、`test/opening-page.test.ts`、`test/amap.test.ts`、`test/travel-review-fixes.test.ts`。真实网页 fixture 只能证明对应样本路径，不能直接推出全网覆盖率。
 
-源码入口：[必去匹配](/Users/coolbloodfrog/minicode/src/tools/required-visits.ts:21)、[主子点归并](/Users/coolbloodfrog/minicode/src/tools/scenic-area.ts:15)、[坐标转换](/Users/coolbloodfrog/minicode/src/tools/coordinates.ts:5)、[开放事实提取](/Users/coolbloodfrog/minicode/src/tools/opening-facts.ts:100)、[导航识别](/Users/coolbloodfrog/minicode/src/tools/opening-page.ts:90)。
+源码入口：[必去匹配](../src/tools/required-visits.ts)、[主子点归并](../src/tools/scenic-area.ts)、[坐标转换](../src/tools/coordinates.ts)、[开放事实提取](../src/tools/opening-facts.ts)、[导航识别](../src/tools/opening-page.ts)。
 
 ## 七、可观测与评测：知道哪里出了问题，也知道改动是否有效
 
@@ -592,7 +592,7 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 
 相关验证见 `test/tool-diagnostics.test.ts`、`test/eval-metrics.test.ts`、`test/eval-run-store.test.ts`、`test/eval-external-world.test.ts`。
 
-源码入口：[工具诊断](/Users/coolbloodfrog/minicode/src/core/tool-diagnostics.ts:77)、[行程指标](/Users/coolbloodfrog/minicode/src/eval/metrics.ts:62)、[固定世界](/Users/coolbloodfrog/minicode/src/eval/external-world.ts:123)、[独立事实检查](/Users/coolbloodfrog/minicode/src/eval/external-world.ts:304)、[当前基线比较顺序](/Users/coolbloodfrog/minicode/src/eval/baseline.ts:180)。
+源码入口：[工具诊断](../src/core/tool-diagnostics.ts)、[行程指标](../src/eval/metrics.ts)、[固定世界](../src/eval/external-world.ts)、[独立事实检查](../src/eval/external-world.ts)、[当前基线比较顺序](../src/eval/baseline.ts)。
 
 ## 八、把工程工作讲清楚：问题、根因、方案、验证、限制
 
@@ -661,6 +661,6 @@ Token 和费用是在请求边界检查、按 usage 更新的。一次已经发�
 - 理解开放信息：看第六部分，沿搜索、导航、提取、回填顺序阅读。
 - 准备展示或面试：先看第八部分五步，再从六个方向选两三个最熟悉的实例。
 
-配套说明：[上下文与工具](/Users/coolbloodfrog/minicode/docs/context-and-tools.md)、[工具诊断](/Users/coolbloodfrog/minicode/docs/tool-diagnostics.md)、[固定世界评测](/Users/coolbloodfrog/minicode/docs/frozen-world-eval.md)、[开放信息来源](/Users/coolbloodfrog/minicode/docs/opening-sources.md)。
+配套说明：[上下文与工具](../docs/context-and-tools.md)、[工具诊断](../docs/tool-diagnostics.md)、[固定世界评测](../docs/frozen-world-eval.md)、[开放信息来源](../docs/opening-sources.md)。
 
 历史说明文档中可能保留旧规则或当时的测试计数。核对现状时，应以当前源码和对应版本运行记录为依据。

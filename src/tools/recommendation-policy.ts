@@ -1,7 +1,7 @@
 import { availableDayWindow, itemEndMinutes } from "./itinerary-timeline.ts";
 import { itineraryDayRole } from "./day-role.ts";
 import { convertPoint } from "./coordinates.ts";
-import type { Itinerary, ItineraryItem, MealSubtype } from "./itinerary-schema.ts";
+import { timeToMinutes, type Itinerary, type ItineraryDay, type ItineraryItem, type MealSubtype } from "./itinerary-schema.ts";
 
 export const MIN_RECOMMENDATION_EVIDENCE_RATE = 0.8;
 export const MEAL_SLOT_TARGET = 2;
@@ -34,6 +34,17 @@ export function hasRecommendationEvidence(item: ItineraryItem): boolean {
   return item.evidence_verified === true && typeof item.evidence_id === "string" && item.evidence_id !== "" &&
     item.rating !== undefined && item.rating > 0 && item.rating <= 5 &&
     item.cost_per_person !== undefined && Number.isFinite(item.cost_per_person) && item.cost_per_person > 0;
+}
+
+/** 优先沿用午休所在地，只给实际走到午间的日期查候选。 */
+export function lunchSearchCenter(day: ItineraryDay): string | undefined {
+  const timed = day.items.filter((item) => item.type !== "meal" && item.time !== undefined);
+  if (!timed.some((item) => timeToMinutes(item.time!) < 14.5 * 60) || !timed.some((item) => (itemEndMinutes(item) ?? 0) > 12 * 60)) return undefined;
+  const lunch = timed.find((item) => (item.type === "rest" || item.type === "free_time") && /午餐|午休/.test(item.name));
+  const at = lunch?.time ? timeToMinutes(lunch.time) : 12.5 * 60;
+  const stops = timed.filter((item) => item.type === "visit" || item.type === "accommodation")
+    .sort((a, b) => b.time!.localeCompare(a.time!));
+  return (stops.find((item) => timeToMinutes(item.time!) <= at) ?? stops.at(-1))?.name;
 }
 export function recommendationCoverage(itinerary: Itinerary) {
   const slots = itinerary.days.flatMap((day, index) => {

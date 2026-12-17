@@ -16,7 +16,7 @@ async function main(): Promise<void> {
   setAmapKey(config.amapApiKey);
 
   // workspace: MCP 无人工确认环节，文件类工具与 bash 限制在项目目录内
-  const registry = createDefaultRegistry({ writeRoot: plansDir, workspace: projectRoot });
+  const registry = createDefaultRegistry({ writeRoot: plansDir, workspace: projectRoot, search: config });
   await recoverManagedOperations(projectRoot);
   await runStdioMcp(registry, {
     name: "minicode",

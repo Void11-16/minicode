@@ -1,4 +1,7 @@
 import { loadBriefForTitle } from "../tools/brief.ts";
+import { dayRevisionRequirements, revisionRequirementsPersisted } from "../core/travel-revision.ts";
+import type { TravelDayRequirement } from "../tools/travel-requirements.ts";
+import { SPLIT_ITINERARY_TOOL_GUIDE, travelPhaseSnippet, type TravelPhase } from "./prompt.ts";
 import { activeDayTask, taskDates, setDayTaskDraft, selectDayTask, extendDayTaskAttempts, blockDayTask, recordDayTaskRound, dayTaskScope, dayTaskHistory, dayTaskDefinitions, dayTaskCallIssue, isExplicitPlanEdit, localDayEditScope, dayTaskRounds, dayTaskCalls } from "../core/day-tasks.ts";
 import { evidenceId } from "../tools/travel-evidence.ts";
 import { executionStateOf, type ToolExecutionState } from "../core/execution-state.ts";
@@ -6,6 +9,7 @@ import { recoverInterruptedToolCalls } from "./tool-recovery.ts";
 import { repeatVisitAllowed } from "../tools/repeat-visit-policy.ts";
 import { normalizeVisitInfoArgs, normalizeReviewArgs, queryKeyArgs } from "../tools/travel-query.ts";
 import { ToolDiagnostics, toolErrorCategory, type ToolErrorCategory } from "../core/tool-diagnostics.ts";
+import { withLangSmithTurn } from "../core/langsmith.ts";
 import { ToolValidationError, toolErrorOutput, toolErrorPayload, type ToolValidationIssue } from "../core/tool-error.ts";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -23,6 +27,7 @@ import { isCompactedToolArguments, type PromptMessage, type ToolCall } from "../
 import { parseItinerary, type Itinerary } from "../tools/itinerary-schema.ts";
 import { applyBriefRequirements, inspectItinerary, renderMarkdown } from "../tools/itinerary.ts";
 import { renderQualityReport } from "../tools/itinerary-validator.ts";
+import { lunchSearchCenter } from "../tools/recommendation-policy.ts";
 import type { ItinerarySnapshot, ToolContext, ToolRegistry } from "../tools/tool.ts";
 import { debugLog } from "../util/logger.ts";
 import {
@@ -44,7 +49,7 @@ import {
   updateTravelStateFromSnapshot,
 } from "../core/travel-state.ts";
 import { compactToolResults, type ToolResultForContext } from "./tool-output.ts";
-import { localDayEditReply, nextRouteFollowUp, pendingRouteRepairs } from "./travel-finalization.ts";
+import { localDayEditReply, localEditAcceptanceIssues, nextRouteFollowUp, pendingRouteRepairs } from "./travel-finalization.ts";
 import { recordDeliveryProgress, deliveryGuidance, DEFER_OPTIONAL_EVIDENCE_AFTER, MAX_DELIVERY_STAGNATION, isDeferredEvidenceCall, focusedEvidenceDefinitions, essentialVisitInfoDefinitions, repairOnlyDefinitions, MAX_REDUNDANT_CALLS_BEFORE_REPAIR, MAX_REDUNDANT_ROUNDS, REPAIR_TOOL_NAMES, planningGuidance, planningProgress, planningDefinitions, recoverCoverage, basicLayerActive, basicLayerCallIssue, basicLayerDefinitions } from "./travel-progress.ts";
 
 function safeEmit(callback:()=>void):void{
@@ -56,6 +61,7 @@ function safeEmit(callback:()=>void):void{
 }
 
 export interface AgentEvent {
+  readonly agent_role?: "planner" | "modifier";
   readonly type: "tool_start" | "tool_end" | "tool_error" | "tool_denied";
   readonly name: string;
   readonly arguments?: string;
@@ -70,7 +76,10 @@ export interface AgentEvent {
 export interface RunOptions {
   readonly maxPromptTokens?: number;
   /** 在每次完整请求构造后检查，工具结果已配对，允许安全压缩。 */
-  readonly compactContext?: (estimatedRequestTokens: number) => Promise<unknown>;
+  readonly compactContext?: (estimatedRequestTokens: number, session?: Session) => Promise<unknown>;
+  /** 双Agent规划阶段交接点：完整初稿落盘后，后续质量修订交给独立执行。 */
+  readonly stopAfterPlanningCoverage?: boolean;
+  readonly stopWhenQualityReady?: boolean;
   readonly onRequestContext?: (metrics: RequestContextMetrics) => void;
   /** Reuse the same object across automatic recovery turns; counters never reset. */
   readonly cumulativeBudget?: CumulativeToolBudget;
@@ -261,7 +270,15 @@ export class ChatAgent {
    *   user → LLM → [tool_calls → 执行 → 结果回传 → LLM ...] → 最终文字
    * Provider 不支持工具时自动降级为纯对话。
    */
-  async run(userInput: string, options: RunOptions = {}): Promise<string> {
+  run(userInput: string, options: RunOptions = {}): Promise<string> {
+    return withLangSmithTurn({
+      sessionId: this.sessionValue.id,
+      toolRegistered: (name) => this.tools?.get(name) !== undefined,
+      classifyError: (error) => error instanceof TurnAbortedError ? "cancelled" : toolErrorCategory(error),
+    }, () => this.runTurn(userInput, options));
+  }
+
+  private async runTurn(userInput: string, options: RunOptions): Promise<string> {
     const trimmed = userInput.trim();
     if (trimmed === "") {
       throw new Error("输入不能为空");
@@ -379,6 +396,7 @@ export class ChatAgent {
       let routesQueried = false;
       const attemptedRouteCommits = new Set<string>();
       const routineVisitQueries = new Set<string>();
+      const routineLunchQueries = new Set<string>();
       const queriedRouteLegs = new Set<string>();
       const savedRouteDates = new Set<string>();
       const supportsRouteQueries = tools.get("plan_day_routes")?.supportsRoutineRouteQuery === true;
@@ -396,14 +414,24 @@ export class ChatAgent {
       let localEditBefore: Itinerary | undefined;
       let localEditCommit: ItinerarySnapshot | undefined;
       let localEditAttempted = false;
+      let revisionRequirements: TravelDayRequirement | undefined;
+      let revisionBriefAttempted = false;
+      let revisionTextRetries = 0;
+      let currentRequest = trimmed;
+      let preserveUserEdit = Boolean(editScope) || explicitUserEdit(trimmed);
+      const travelNotes = () => `${currentRequest}\n${this.sessionValue.travelState?.brief?.notes ?? ""}\n${this.sessionValue.travelState?.brief?.travelerConstraints ?? ""}`;
       const localEditSummary = (scope: NonNullable<typeof editScope>) => {
-        if (localEditCommit) return localDayEditReply(scope, localEditBefore, localEditCommit);
+        if (localEditCommit) {
+          const pending = localEditAcceptanceIssues(scope, localEditCommit, revisionRequirements, localEditBefore && applyBriefRequirements(localEditBefore, this.sessionValue.travelState?.brief));
+          return [localDayEditReply(scope, localEditBefore, localEditCommit), pending.length ? `本次修改验收未通过：${pending.slice(0, 5).join("；")}` : undefined].filter(Boolean).join("\n\n");
+        }
         if (cumulative.operationRecovery) return planStatus();
         const day = scope.day_number ? `第 ${scope.day_number} 天（${scope.date}）` : scope.date;
         return `${day}尚未写入新的修改。`;
       };
+      const localEditReady = () => Boolean(editScope && localEditCommit && !localEditAcceptanceIssues(editScope, localEditCommit, revisionRequirements, localEditBefore && applyBriefRequirements(localEditBefore, this.sessionValue.travelState?.brief)).length);
       const explicitEdit = isExplicitPlanEdit(trimmed);
-      let dailyEnabled = (!explicitEdit || explicitlyNew || !currentTravel?.itinerary) && !researchOnly;
+      let dailyEnabled = (!explicitEdit && !editScope || explicitlyNew || !currentTravel?.itinerary) && !researchOnly;
       const resumingDates = !explicitlyNew && !editScope && /继续|补齐|续跑|接着|还缺|缺失|未完成|剩余|后[面续].*(?:天|行程)/.test(trimmed);
       const newTravelPlan = explicitlyNew || (planningRequested && !currentTravel?.brief && !currentTravel?.itinerary && !resumingDates && dailyEnabled);
       if (!dailyEnabled) {
@@ -414,6 +442,11 @@ export class ChatAgent {
         cumulative.stagnantRounds = 0; cumulative.deliveryStagnantRounds = 0; cumulative.redundantCalls = 0; cumulative.redundantRounds = 0;
         if (cumulative.blockedKind !== "dependency") { cumulative.blockedReason = undefined; cumulative.blockedKind = undefined; }
         stagnantRounds = 0; failureKey = ""; failureCount = 0; earlyFinalizations = 0; circuitOpen = false; failureGuidance = undefined;
+      };
+      const plannerCoverageReached = () => {
+        const plan = this.sessionValue.travelState?.itinerary;
+        return Boolean(options.stopAfterPlanningCoverage && this.savedThisRun && plan?.planningLayers?.basic_complete
+          && plan.expectedDays && plan.materializedDays === plan.expectedDays);
       };
       const nextDateTask = () => {
         const state = this.sessionValue.travelState;
@@ -429,7 +462,12 @@ export class ChatAgent {
         const budgetPending = layers?.days.some((day) => day.budget_gaps?.length) === true;
         if (!dayPlanning && !budgetPending && !((layers ? layers.missing_required.length > 0 || layers.days.some((day) => day.feasibility !== "checked" || day.schedule !== "ready") : p.remaining > 0) && (p.outlineReady || state.itinerary.dayCount > 0 && taskDates(state).length === p.expected) && (p.expected ?? 0) > 1)) return;
         dayPlanning = true;
-        const selected = selectDayTask(state, cumulative);
+        const onlySupplements = plannerCoverageReached();
+        const selected = selectDayTask(state, cumulative, task => {
+          if (task.layer !== "budget") return !onlySupplements;
+          const gaps = layers?.days.find(day => day.date === task.date)?.budget_gaps ?? [];
+          return gaps.some(gap => gap === "补选本晚住宿" ? tools.get("search_stays") !== undefined : tools.get("search_restaurants") !== undefined);
+        });
         this.sessionValue.setTravelState(selected.state);
         if (selected.task) {
           const key = `${state.itinerary.itineraryId ?? state.itinerary.title}:${selected.task.date}:${selected.task.layer ?? "legacy"}:${selected.task.goal_id ?? ""}:${selected.task.requirement_version ?? ""}:${selected.task.attempts}`;
@@ -458,6 +496,7 @@ export class ChatAgent {
           if (editScope) {
             localEditBefore = saved;
             editScope = { ...editScope, revision: saved.revision ?? 0 };
+            revisionRequirements = dayRevisionRequirements(currentRequest, saved, editScope.date, editScope.day_number ?? saved.days.findIndex(day => day.date === editScope!.date) + 1);
           }
           this.committedSnapshot = { file, ...inspectItinerary(applyBriefRequirements(saved, this.sessionValue.travelState?.brief), tools.evidence) };
           this.sessionValue.setTravelState(updateTravelStateFromSnapshot(this.sessionValue.travelState, this.committedSnapshot));
@@ -470,7 +509,7 @@ export class ChatAgent {
       cumulative.readVersions ??= new Map();
       cumulative.queryStats ??= { executed: 0, cacheHits: 0, blocked: 0 };
       const strictMeals = () => this.committedSnapshot?.itinerary.constraints?.recommendation_mode === "strict" || this.sessionValue.travelState?.itinerary?.recommendationMode === "strict";
-      const repairOnly = () => !dayPlanning && this.sessionValue.travelState?.brief !== undefined && (cumulative.redundantCalls ?? 0) >= MAX_REDUNDANT_CALLS_BEFORE_REPAIR;
+      const repairOnly = () => !editScope && !dayPlanning && this.sessionValue.travelState?.brief !== undefined && (cumulative.redundantCalls ?? 0) >= MAX_REDUNDANT_CALLS_BEFORE_REPAIR;
       const allowReviews = () => !this.sessionValue.travelState?.brief || cumulative.allowAdvisoryReviews === true || strictMeals();
       const pendingVisitInfo = () => {
         const state = this.sessionValue.travelState;
@@ -486,15 +525,21 @@ export class ChatAgent {
         if (controller.signal.aborted) throw new TurnAbortedError();
         for (const message of options.takeSteeredMessages?.() ?? []) {
           this.sessionValue.add("user", message);
+          currentRequest = message;
           cumulative.allowAdvisoryReviews ||= /口碑|评价|点评|排队|招牌|人均价格/.test(message);
           cumulative.allowVisitInfoQueries ||= /游[玩览]时长|开放时间|闭馆|停止入园|最后入场|场次|公告|重新核实|重查|刷新|重新查询/.test(message);
           cumulative.redundantCalls = 0; cumulative.redundantRounds = 0;
-          if (isExplicitPlanEdit(message)) {
+          const requestedEdit = localDayEditScope(this.sessionValue.travelState, message);
+          if (requestedEdit || isExplicitPlanEdit(message)) {
+            preserveUserEdit = Boolean(requestedEdit) || explicitUserEdit(message);
             const active = activeDayTask(this.sessionValue.travelState);
             if (active) this.sessionValue.setTravelState(blockDayTask(this.sessionValue.travelState!, active.date, "用户指定修订，暂停补天"));
             dailyEnabled = false; dayPlanning = false;
-            editScope = localDayEditScope(this.sessionValue.travelState, message);
+            editScope = requestedEdit;
             localEditBefore = this.itinerarySnapshot?.itinerary;
+            revisionRequirements = requestedEdit && localEditBefore ? dayRevisionRequirements(message, localEditBefore, requestedEdit.date, requestedEdit.day_number ?? 1) : undefined;
+            revisionBriefAttempted = false; revisionTextRetries = 0;
+            this.briefSavedThisRun = false;
             localEditCommit = undefined;
             localEditAttempted = false;
             savedRouteDates.clear();
@@ -508,6 +553,11 @@ export class ChatAgent {
           this.committedSnapshot = { ...snapshotBeforeRound, ...inspectItinerary(itinerary, tools.evidence) };
           this.sessionValue.setTravelState(updateTravelStateFromSnapshot(this.sessionValue.travelState, this.committedSnapshot));
         }
+        if (options.stopWhenQualityReady && this.savedThisRun && this.committedSnapshot?.report.issue_count.P0 === 0
+          && this.committedSnapshot.report.issue_count.P1 === 0) break;
+        const plannerComplete = plannerCoverageReached();
+        if (plannerComplete && (!dailyEnabled || !this.briefSavedThisRun && !resumingDates
+          || !this.committedSnapshot || this.committedSnapshot.report.issue_count.P0 > 0 || this.committedSnapshot.report.issue_count.P1 > 0)) break;
         const flowEnabled = dailyEnabled && (planningRequested || this.briefSavedThisRun || this.savedThisRun || resumingDates);
         const basicStage = flowEnabled && basicLayerActive(this.sessionValue.travelState);
         if (basicStage && basicScopeKey !== this.sessionValue.travelState?.brief?.title) {
@@ -516,6 +566,7 @@ export class ChatAgent {
           this.sessionValue.add("system", dayHistoryBoundary);
         }
         let dateTask = nextDateTask();
+        if (plannerComplete && (!dateTask || executed >= await roundLimit())) break;
         if (dateTask && (dateTask.attempt_rounds >= dayTaskRounds(dateTask) || dateTask.attempt_calls >= dayTaskCalls(dateTask))) {
           this.sessionValue.setTravelState(blockDayTask(this.sessionValue.travelState!, dateTask.date, dateTask.last_error ?? "该日期达到单次软额度，先处理其他日期，再按独立额度重试"));
           dateTask = nextDateTask();
@@ -535,9 +586,9 @@ export class ChatAgent {
           && (editScope ? localEditCommit && supportsRouteQueries : dayPlanning || supportsRouteQueries && (this.savedThisRun || dailyEnabled && resumingDates))
           ? nextRouteFollowUp(saved, tools.evidence, {
             dates: routeDates, maxQueries: supportsRouteQueries ? Math.min(4, routeCallSlots - 1) : 0,
-            queriedLegs: queriedRouteLegs, attemptedRepairs: attemptedRouteCommits,
+            queriedLegs: queriedRouteLegs, attemptedRepairs: attemptedRouteCommits, travelNotes: travelNotes(),
           }) : undefined;
-        if (editScope && localEditCommit && !routeFollowUp) break;
+        if (localEditReady() && !routeFollowUp) break;
         const limit = await roundLimit();
         const finishedDates = dayPlanning && !dateTask && !routeFollowUp;
         const retryableDates = finishedDates && this.sessionValue.travelState?.itinerary?.dayTasks?.some((task) => task.status !== "saved");
@@ -571,6 +622,7 @@ export class ChatAgent {
 
         // 剩余轮数不足时注入收尾提醒（仅本次请求可见，不进入会话历史，避免污染后续轮次）
         const remaining = limit - executed - 1;
+        if (editScope && localEditCommit && !localEditReady()) failureGuidance = `本次修改尚未完成验收，继续修复同一授权日期：${localEditAcceptanceIssues(editScope, localEditCommit, revisionRequirements, localEditBefore && applyBriefRequirements(localEditBefore, this.sessionValue.travelState?.brief)).slice(0, 5).join("；")}。保存成功不等于任务完成，不得降低新要求。`;
         const roundTaskDate = dateTask?.date;
         const roundTaskLayer = dateTask?.layer ?? "legacy";
         const roundTaskGoal = dateTask?.goal_id;
@@ -578,7 +630,7 @@ export class ChatAgent {
           const loadingGuide = toolLoadingGuide(tools, this.sessionValue);
           const artifactGuide = renderArtifactGuide(this.sessionValue, this.workspace, this.sessionValue.travelMode ? cumulative.readVersions : undefined);
           const readGuide = this.sessionValue.travelMode ? renderReadProgress(cumulative.readVersions) : undefined;
-          const phaseGuide = editScope ? `【用户指定日期】仅修改「${editScope.title}」的 ${editScope.date}，其他日期只用于去重与衔接。${editScope.edit === "append_visit" ? "追加时保留已有景点、游览时长和固定安排。若无候选可放入，说明具体取舍并请用户确认。" : ""}`
+          const phaseGuide = editScope ? `【用户指定日期】仅修改「${editScope.title}」的 ${editScope.date}，其他日期只用于去重与衔接。${revisionRequirements ? `本次验收目标已由宿主固化：${JSON.stringify(revisionRequirements)}。沿用该需求版本，不重复保存或放宽。修改后相关P0/P1清零才算完成。` : editScope.edit === "append_visit" ? "追加时保留已有景点、游览时长和固定安排。若无候选可放入，说明具体取舍并请用户确认。" : `用户改了当天的活动边界、目标地点、景点上限或节奏时，先用 save_travel_brief 提交原 title、destination 和 requirements.day_requirements 第 ${editScope.day_number} 天的变动字段，再保存当天日程。`}`
             : flowEnabled ? planningGuidance(this.sessionValue.travelState) : "【用户指定任务】按本次用户需求处理；暂停自动推进完整行程，完成后如实报告结果。";
           const focusInput = [...this.sessionValue.history].reverse().find((message) => message.role === "user")?.content ?? trimmed;
           const focusDay = editScope?.day_number ?? (roundTaskDate ? Math.max(1, taskDates(this.sessionValue.travelState!).indexOf(roundTaskDate) + 1) : travelFocusDay(this.sessionValue.travelState, focusInput));
@@ -592,7 +644,14 @@ export class ChatAgent {
           const evidence = this.sessionValue.travelState?.brief === undefined ? "" : basicStage ? tools.evidence.basicCandidates(this.sessionValue.travelState.brief.destination) : tools.evidence.summary(this.sessionValue.travelState.brief.destination, [...focusNames, ...this.sessionValue.travelState.brief.mustVisit], Math.floor(dynamicChars * 0.3), unavailableVisits);
           const queryIndex = tools.evidence.queryContext([...focusNames, ...(this.sessionValue.travelState?.brief?.mustVisit ?? [])], Math.min(1600, Math.floor(dynamicChars * 0.2)));
           const deliveryHint = editScope ? undefined : deliveryGuidance(cumulative);
+          const travelPhase: TravelPhase | undefined = this.sessionValue.travelMode && process.env.MINICODE_PROMPT_VARIANT === "phased"
+            ? basicStage || (!this.sessionValue.travelState?.itinerary && planningRequested) ? "outline"
+              : dayPlanning ? (roundTaskLayer === "schedule" || roundTaskLayer === "legacy" ? "schedule" : "verify")
+              : repairOnly() ? "repair" : "finalize"
+            : undefined;
           const transientMessages = [
+            ...(travelPhase === undefined ? [] : [{ role: "system" as const, content: travelPhaseSnippet(travelPhase) }]),
+            ...(this.sessionValue.travelMode && process.env.MINICODE_SPLIT_ITINERARY === "1" ? [{ role: "system" as const, content: SPLIT_ITINERARY_TOOL_GUIDE }] : []),
             ...(queryIndex === "" ? [] : [{ role: "system" as const, content: queryIndex }]),
             ...(deliveryHint === undefined ? [] : [{ role: "system" as const, content: deliveryHint }]),
             ...(repairOnly() ? [{ role: "system" as const, content: "本阶段重复调用已达6次，暂缓新增候选与口碑搜索；请直接保存缺失日期或按已有问题做增量修订。资料未知如实保留。新增有效日期或降低P0/P1后自动恢复查询。" }] : []),
@@ -647,9 +706,26 @@ export class ChatAgent {
             }).filter((call, index, calls) => calls.findIndex((entry) => entry.id === call.id) === index)
             .slice(0, Math.min(4, dayTaskCalls(dateTask) - dateTask.attempt_calls, cumulative.maxCalls - cumulative.calls))
           : [];
+        if (dateTask?.layer === "budget" && city && routeCallSlots >= 2 && tools.get("search_restaurants") && !routineLunchQueries.has(dateTask.date)
+          && state?.itinerary?.planningLayers?.days.find(day => day.date === dateTask.date)?.budget_gaps?.includes("补午餐候选")) {
+          const day = saved?.itinerary.days.find(entry => entry.date === dateTask.date);
+          const center = day && lunchSearchCenter(day);
+          if (center && !state.brief?.tastePreferences && !state.brief?.avoid?.length) {
+            routineLunchQueries.add(dateTask.date);
+            routineCalls.push({ id: `lunch-${evidenceId([state.itinerary?.title, dateTask.date, center])}`, name: "search_restaurants",
+              arguments: JSON.stringify({ city: center, region: city, radius_km: 1.5, limit: 5 }) });
+          }
+        }
         let requestChars = 0;
         let result: LLMResult;
-        if (routeFollowUp && "repair" in routeFollowUp && saved) {
+        const brief = this.sessionValue.travelState?.brief;
+        const revisionBriefPending = revisionRequirements && localEditBefore && !revisionRequirementsPersisted({ ...localEditBefore, constraints: { ...localEditBefore.constraints, requirements: brief?.requirements } }, revisionRequirements);
+        if (revisionBriefPending) {
+          if (revisionBriefAttempted || !brief || !tools.get("save_travel_brief")) { failureGuidance = "本次修改要求未能固化，保留原行程；请先核对需求单保存错误。"; break; }
+          revisionBriefAttempted = true;
+          result = { type: "tool_calls", toolCalls: [{ id: `revision-requirements-${evidenceId([currentRequest, revisionRequirements])}`, name: "save_travel_brief",
+            arguments: JSON.stringify({ title: brief.title, destination: brief.destination, requirements: { day_requirements: [revisionRequirements] } }) }] };
+        } else if (routeFollowUp && "repair" in routeFollowUp && saved) {
           const { repair } = routeFollowUp;
           attemptedRouteCommits.add(repair.key);
           result = { type: "tool_calls", toolCalls: [{ id: `schedule-route-${repair.key}`, name: "save_itinerary",
@@ -660,7 +736,7 @@ export class ChatAgent {
             return { id: `route-${key}`, name: "plan_day_routes", arguments: JSON.stringify(args) };
           }) };
         } else if (routineCalls.length) {
-          for (const call of routineCalls) routineVisitQueries.add(call.id.slice("opening-".length));
+          for (const call of routineCalls) if (call.name === "get_place_visit_info") routineVisitQueries.add(call.id.slice("opening-".length));
           result = { type: "tool_calls", toolCalls: routineCalls };
         } else {
           let request = buildRequest(10_000);
@@ -725,11 +801,16 @@ export class ChatAgent {
           await this.checkpoint(options); nextDateTask(); continue;
         }
         if (result.type === "text" && editScope) {
+          if (!localEditReady() && (revisionRequirements || localEditCommit) && revisionTextRetries++ < 2 && !exhausted() && !cumulative.operationRecovery) {
+            failureGuidance = `当前修改未验收通过。${this.itinerarySnapshot ? localEditAcceptanceIssues(editScope, this.itinerarySnapshot, revisionRequirements, localEditBefore && applyBriefRequirements(localEditBefore, this.sessionValue.travelState?.brief)).slice(0, 5).join("；") : "没有已保存版本"}。必须实际保存并复验；若不可行请说明具体阻碍。`;
+            executed += 1; cumulative.rounds += 1;
+            await this.checkpoint(options); continue;
+          }
           const detail = failureDetails();
           return finish([
             localEditSummary(editScope),
             detail,
-            !localEditAttempted && result.content.trim() ? result.content : nextStep() ?? (!localEditAttempted ? EMPTY_MODEL_REPLY : undefined),
+            !localEditAttempted && !revisionRequirements && result.content.trim() ? result.content : nextStep() ?? (!localEditAttempted ? failureGuidance ?? EMPTY_MODEL_REPLY : undefined),
           ].filter(Boolean).join("\n\n"));
         }
         if (result.type === "text") {
@@ -738,7 +819,7 @@ export class ChatAgent {
           const activePlanning = this.savedThisRun || (routesQueried && /规划|安排行程|继续|修[复订改]|调整|重排|补齐/.test(trimmed));
           if (activePlanning && snapshot && (this.sessionValue.travelState?.brief || snapshot.itinerary.constraints?.require_routes)) {
             if (exhausted()) { budgetGuidance = "累计预算已用尽，保留已保存版本及尚未修复的问题。"; break; }
-            const pending = tools.get("save_itinerary") ? pendingRouteRepairs(snapshot, tools.evidence).find((entry) =>
+            const pending = tools.get("save_itinerary") ? pendingRouteRepairs(snapshot, tools.evidence, travelNotes()).find((entry) =>
               (dailyEnabled || savedRouteDates.has(entry.date)) && !attemptedRouteCommits.has(entry.key)) : undefined;
             if (pending) {
               attemptedRouteCommits.add(pending.key);
@@ -785,12 +866,12 @@ export class ChatAgent {
           if (controller.signal.aborted) throw new TurnAbortedError();
           if (editScope && call.name === "save_itinerary") localEditAttempted = true;
           const effect = tools.get(call.name)?.effect;
-          if (editScope && call.name !== "save_itinerary" && (effect === "managed_write" || effect === "command")) {
+          if (editScope && call.name !== "save_itinerary" && !(editScope.edit === "update" && call.name === "save_travel_brief") && (effect === "managed_write" || effect === "command")) {
             cumulative.diagnostics.skip(call, cumulative.rounds + 1, "blocked");
             pendingResults.push({ callId: call.id, toolName: call.name, output: `当前仅修改${editScope.date}，请通过save_itinerary提交。` });
             continue;
           }
-          if (editScope && localEditCommit && !routeFollowUp) {
+          if (localEditReady() && !routeFollowUp) {
             cumulative.diagnostics.skip(call, cumulative.rounds + 1, "blocked");
             pendingResults.push({ callId: call.id, toolName: call.name, output: "本次局部修改已提交，跳过本批剩余调用。" });
             continue;
@@ -856,7 +937,7 @@ export class ChatAgent {
             const title = this.sessionValue.travelState?.brief?.title ?? "当前";
             const output =
               `需求单「${title}」已在本次用户请求中保存，本次重复保存已忽略。` +
-              "请沿用该标题直接检索候选并保存第 1 天行程；用户提交新的修改要求时才更新需求单。";
+              (editScope ? `本次新要求已固化，只修改${editScope.date}并按该需求版本复验；保留其他日期。` : "请沿用该标题直接检索候选并保存第 1 天行程；用户提交新的修改要求时才更新需求单。");
             pendingResults.push({
               callId: call.id,
               toolName: call.name,
@@ -908,6 +989,9 @@ export class ChatAgent {
               newTravelPlan: allocatingPlan || creatingBrief,
               isolateDisjointTripDates: dailyEnabled,
               dayPlanningScope: scope,
+              protectItineraryQuality: true,
+              revisionRequirements,
+              allowEquivalentRevision: preserveUserEdit && !revisionRequirements,
               destination: this.sessionValue.travelState?.brief?.destination,
               travelMode: this.sessionValue.travelMode,
               onArgumentsPrepared: (args, corrections) => { preparedArgs = args; argumentCorrections = corrections; },
@@ -1081,7 +1165,7 @@ export class ChatAgent {
           localEditSummary(editScope),
           modelFailure ? `模型请求未完成。原因是 ${modelFailure}` : undefined,
           cumulative.operationRecovery && localEditCommit ? cumulative.blockedReason : undefined,
-          !localEditCommit ? failureDetails() ?? budgetGuidance ?? "本轮没有取得可保存的修改。" : undefined,
+          !localEditCommit ? failureDetails() ?? failureGuidance ?? budgetGuidance ?? "本轮没有取得可保存的修改。" : undefined,
           !localEditCommit ? nextStep() : undefined,
         ].filter(Boolean).join("\n\n"));
       }
@@ -1125,7 +1209,7 @@ export class ChatAgent {
   }
 
   private async compactContext(tokens: number, options: RunOptions): Promise<void> {
-    if (options.compactContext !== undefined) { await options.compactContext(tokens); return; }
+    if (options.compactContext !== undefined) { await options.compactContext(tokens, this.sessionValue); return; }
     await new ContextEpochManager({ maxPromptTokens: options.maxPromptTokens ?? DEFAULT_MAX_INPUT_TOKENS,
       archive: async (session, epoch) => {
         const directory = join(this.workspace, ".minicode", "epochs");
@@ -1444,6 +1528,11 @@ function parseJsonObjectPrefix(text: string): Record<string, unknown> | null {
 
 function toolFailureKey(name: string, error: string): string {
   return `${name}\n${error.trim() || "(empty error)"}`;
+}
+
+function explicitUserEdit(input: string): boolean {
+  return /补充.{0,30}(?:说明|备注)|(?:说明|备注).{0,30}(?:改为|补充)/.test(input)
+    || isExplicitPlanEdit(input) && !/^(?:请|帮我)?(?:继续|接着|续跑|修复|修订)|修复(?:路线|质量|问题)|评测自动续跑/.test(input.trim());
 }
 
 function repeatedFailureHint(count: number): string {

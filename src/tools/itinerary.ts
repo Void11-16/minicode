@@ -1,4 +1,4 @@
-import { buildDaySchedule, dayScheduleSchema, parseDaySchedule } from "./day-schedule.ts";
+import { buildDaySchedule, dayScheduleSchema, parseDaySchedule, shortWalkingForDay } from "./day-schedule.ts";
 import { validateToolArguments } from "./tool-contract.ts";
 import { derivePlanningLayers, planningOutline, planningLayerSummary } from "../core/planning-layers.ts";
 import { assertDayTaskSave, assertVisitAddition, assertVisitAdditionDurations, dayTaskDefinitions } from "../core/day-tasks.ts";
@@ -16,6 +16,8 @@ import { QUALITY_SCORING_VERSION } from "./itinerary-assessment.ts";
 import { formatRecommendationPolicy } from "./recommendation-policy.ts";
 import { budgetResultText } from "./trip-budget.ts";
 import { itineraryDayRole } from "./day-role.ts";
+import { itineraryQualityProgress } from "./itinerary-quality-progress.ts";
+import { revisionRequirementsPersisted } from "../core/travel-revision.ts";
 import { access, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import type { Tool, ToolContext, ItinerarySnapshot } from "./tool.ts";
@@ -75,6 +77,7 @@ function briefConstraints(brief: TravelBrief, title: string, fallback: Itinerary
     requirement_version: brief.requirementVersion,
     requirements: {
       ...requirements,
+      ...(requirements.allow_early_finish === undefined && /慢|轻松|休闲/.test(brief.pace ?? "") ? { allow_early_finish: true } : {}),
       ...(brief.travelers === undefined ? {} : { travelers: brief.travelers }),
       ...(brief.roomCount === undefined ? {} : { room_count: brief.roomCount }),
     },
@@ -113,7 +116,11 @@ export function bindItineraryEvidence(plan: Itinerary, evidence: TravelEvidenceS
   const city = plan.constraints?.destination;
   const refreshed = { ...plan, days: plan.days.map((day) => ({ ...day, items: day.items.map((item) => {
     const bound = evidence.bind({ ...item, evidence_verified: false }, city, day.date);
-    return bound.evidence_verified ? bound : item;
+    if (bound.evidence_verified) return bound;
+    if (item.opening_hours?.source && item.opening_evidence_ids?.length) {
+      return { ...item, opening_hours: bound.opening_hours, opening_evidence_ids: bound.opening_evidence_ids };
+    }
+    return item;
   }) })),
     outline: plan.outline?.map((day) => ({ ...day, visits: day.visits.map((visit) => bindPlannedVisit(visit, evidence, city)) })) };
   return withRequiredVisitGoals(refreshed, evidence);
@@ -253,7 +260,7 @@ export function createSaveItineraryTool(rootDir: string = process.cwd()): Tool {
             },
           },
         },
-        repair_routes: { type: "array", minItems: 1, maxItems: 90, items: { type: "string" }, description: "日期 YYYY-MM-DD。复用已查路线补交通并顺延，保留硬时间。" },
+        repair_routes: { type: "array", minItems: 1, maxItems: 90, items: { type: "string" }, description: "日期 YYYY-MM-DD。复用已查路线重算当日，保留硬时间。默认公交不可用时，可采用符合需求的已核验短程步行。" },
         excluded_visits: { type: "array", maxItems: 100, description: "本次明确排除的主景点，[] 清空", items: { type: "object", required: ["name", "reason"], properties: { name: { type: "string" }, evidence_id: { type: "string" }, reason: { type: "string" } } } },
         merge: { type: "boolean", description: "默认true按日期和ID增量保存；显式false才整份覆盖，须提供完整days" },
         merge_mode: { type: "string", enum: ["patch_items", "replace_day"], description: "replace_day 删除该日未提交项，不能与 edits 同用" },
@@ -325,6 +332,9 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
   const evidence = ctx?.evidence ?? new TravelEvidenceStore(rootDir);
   await evidence.load();
   await evidence.refresh();
+  const travelNotes = [brief?.notes, brief?.travelerConstraints, ...(ctx?.userRequests ?? []).map((request) => request.content)].filter(Boolean).join("\n");
+  const scheduleOptions = (date: string) => ({ shortWalking: shortWalkingForDay(saved?.days.find((day) => day.date === date), travelNotes),
+    preserveRouteModes: ctx?.protectItineraryQuality });
   const scheduleInput = args.schedule === undefined ? undefined : parseDaySchedule(args.schedule);
   if (scheduleInput) {
     if (["days", "outline", "edits", "repair_routes", "merge_mode"].some((key) => args[key] !== undefined) || args.merge === false) throw new Error("schedule不能与days/outline/edits/repair_routes/merge_mode/merge=false混用");
@@ -332,7 +342,7 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
     if (ctx?.dayPlanningScope && (!["schedule", "budget"].includes(ctx.dayPlanningScope.layer ?? "") || input.date !== ctx.dayPlanningScope.date)) throw new Error("DAY_TASK_FROZEN：schedule仅生成当前日期");
     if (localEdit?.edit === "append_visit" && saved && input.visits) assertVisitAdditionDurations(saved, input.date, input.visits);
     const base = applyBriefRequirements(saved ?? { title, days: [], constraints: args.constraints as Itinerary["constraints"] }, brief ?? undefined);
-    const day = buildDaySchedule(base, input, evidence);
+    const day = buildDaySchedule(base, input, evidence, scheduleOptions(input.date));
     const existingOutline = planningOutline(base);
     const previous = existingOutline.find((entry) => entry.date === input.date);
     const old = base.days.find((entry) => entry.date === input.date);
@@ -372,14 +382,16 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
   const policy = args.recommendation_policy;
   if (policy !== undefined && (policy === null || typeof policy !== "object" || Array.isArray(policy))) throw new Error("recommendation_policy 必须为对象");
   const recommendation = policy as { mode?: unknown; min_candidates?: unknown; min_evidence_rate?: unknown } | undefined;
+  const briefDefaults = brief === undefined ? {} : {
+    day_start: "10:00", day_end: "18:00", require_routes: true, require_place_evidence: true, recommendations: true,
+  };
   const constraints = { ...incoming.constraints, ...saved?.constraints,
     ...(args.route_tolerance_min === undefined ? {} : { route_tolerance_min: args.route_tolerance_min }),
     ...(args.route_tolerance_ratio === undefined ? {} : { route_tolerance_ratio: args.route_tolerance_ratio }),
     ...(args.remote_leg_limit_min === undefined ? {} : { remote_leg_limit_min: args.remote_leg_limit_min }),
     ...(brief === undefined ? {} : {
       ...briefConstraints(brief, title, { ...saved?.constraints, expected_days: merged.outline?.length, require_accommodation: true }),
-      day_start: "10:00", day_end: "18:00",
-      require_routes: true, require_place_evidence: true, recommendations: true,
+      ...briefDefaults,
     }),
     ...(recommendation?.mode === undefined ? {} : { recommendation_mode: recommendation.mode }),
     ...(recommendation?.min_candidates === undefined ? {} : { meal_candidates_target: recommendation.min_candidates }),
@@ -398,6 +410,13 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
       return JSON.stringify(day) === JSON.stringify(previous) ? day : { ...day, schedule_input: undefined };
     }) };
   }
+  const lockedDates = new Set([...(ctx?.dayPlanningScope?.locked_dates ?? []), ...(ctx?.lockedItineraryDates ?? [])]);
+  for (const date of ctx?.lockedItineraryDates ?? []) {
+    if (JSON.stringify(saved?.days.find(day => day.date === date)) !== JSON.stringify(merged.days.find(day => day.date === date))
+      || JSON.stringify(saved?.outline?.find(day => day.date === date)) !== JSON.stringify(merged.outline?.find(day => day.date === date))) {
+      throw new ToolValidationError([{ code: "REPAIR_SCOPE", path: "days", date, message: `未授权修改日期${date}，未提交修改`, hint: "仅提交授权日期，其他日期保持原样。" }]);
+    }
+  }
   const normalized = normalizeStayReferences(parseItinerary({ ...merged, constraints }), evidence.stayNames(constraints.destination));
   const previousBase = saved?.constraints?.base_stay_name ?? (saved ? normalizeStayReferences(saved).days.flatMap((day) => day.items).find((item) => item.type === "accommodation")?.name : undefined);
   const stayNames = [...new Set(normalized.days.flatMap((day) => day.items).filter((item) => item.type === "accommodation" && (isConcreteStayName(item.name) || evidence.stayNames(constraints.destination).includes(item.name))).map((item) => item.name))];
@@ -408,7 +427,7 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
   const routeMessages: string[] = [];
   const keepDays = !!scheduleInput || (args.days === undefined && args.edits === undefined && merge);
   let itinerary: Itinerary = parseItinerary({ ...normalized,
-    ...(normalized.outline ? { outline: normalized.outline.map((day) => ctx?.dayPlanningScope?.locked_dates.includes(day.date) ? saved!.outline?.find((old) => old.date === day.date) ?? day : { ...day, visits: day.visits.map(bindPlanned) }) } : {}),
+    ...(normalized.outline ? { outline: normalized.outline.map((day) => lockedDates.has(day.date) ? saved!.outline?.find((old) => old.date === day.date) ?? day : { ...day, visits: day.visits.map(bindPlanned) }) } : {}),
     ...(normalized.excluded_visits ? { excluded_visits: normalized.excluded_visits.map((visit) => ({ ...bindPlanned(visit), reason: visit.reason })) } : {}),
     itinerary_id: saved?.itinerary_id ?? evidenceId([resolve(rootDir), title]),
     revision: (saved?.revision ?? 0) + 1,
@@ -419,7 +438,7 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
     ...(Object.keys(constraints).length === 0 ? {} : { constraints }),
     days: normalized.days.map((day, index) => {
       const previous = day.date ? saved?.days.find((old) => old.date === day.date) : saved?.days[index];
-      if (previous && (day.date && ctx?.dayPlanningScope?.locked_dates.includes(day.date)
+      if (previous && (day.date && lockedDates.has(day.date)
         || keepDays && (day.date === undefined || day.date !== scheduleInput?.date && !repairDates.has(day.date)))) return previous;
       const role = itineraryDayRole(normalized, day, index);
       let bound = { ...day, ...(role === "departure" ? { day_type: role } : {}), items: day.items.map((item) => {
@@ -431,7 +450,7 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
       if (day.date && repairDates.has(day.date)) {
         if (!constraints.destination) throw new Error("路线本地修复需要需求单或constraints.destination指定城市，未提交任何修改");
         const result = day.schedule_input
-          ? { day: buildDaySchedule(normalized, day.schedule_input, evidence), messages: ["按已选景点和交通方式重新计算本日时间；未知路线仍为估算"] }
+          ? { day: buildDaySchedule(normalized, day.schedule_input, evidence, scheduleOptions(day.date)), messages: ["复用现有证据重新计算本日时间，允许默认公交段采用已核验的短程步行"] }
           : repairDayRoutes(bound, evidence, constraints.destination, day.items);
         bound = { ...result.day, items: day.schedule_input ? result.day.items.map((item) => evidence.bind(item, constraints.destination, day.date)) : [...result.day.items] };
         routeMessages.push(...result.messages.map((message) => `${day.date} ${message}`));
@@ -445,6 +464,10 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
   assertDayTaskSave(saved, itinerary, ctx?.dayPlanningScope, args, true);
   if (localEdit?.edit === "append_visit" && saved) assertVisitAddition(saved, itinerary, localEdit.date, args.repair_routes !== undefined);
   itinerary = withRequiredVisitGoals(itinerary, evidence);
+  if (ctx?.revisionRequirements && !revisionRequirementsPersisted(itinerary, ctx.revisionRequirements)) {
+    throw new ToolValidationError([{ code: "REVISION_REQUIREMENTS_CHANGED", path: "constraints.requirements", message: "本次修改目标尚未固化或被更改，未提交修改", hint: "先保存用户明确的新需求，再按同一版本排程。" }]);
+  }
+  ctx?.assertItineraryCandidate?.(itinerary, saved);
   const strict = args.strict === true;
   const changedDays = itinerary.days.flatMap((day, index) => {
     const before = day.date === undefined ? saved?.days[index] : saved?.days.find((old) => old.date === day.date);
@@ -455,16 +478,33 @@ async function saveItineraryUnlocked(rootDir: string, args: Record<string, unkno
   itinerary = withPlanningLayers(itinerary, report, evidence);
   const routeIssue = report.issues.find((issue) => issue.day !== undefined && itinerary.days[issue.day - 1]?.date && [issue.code, ...issue.related_codes ?? []].some((code) => ["missing-route-leg", "unverified-route", "route-duration-too-short"].includes(code)));
   const routeRepairDate = routeIssue?.day === undefined ? undefined : itinerary.days[routeIssue.day - 1]?.date;
-  const repairHardConflict = report.issues.some((issue) => issue.day !== undefined && repairDates.has(itinerary.days[issue.day - 1]?.date ?? "") && ["outside-day-window", "outside-opening-hours"].includes(issue.code) && issue.level !== "P2");
+  const hardTimeIssues = ["outside-day-window", "outside-opening-hours"];
+  const explicitDayIssues = ["activity-window", "day-end-place", "visit-duration", "visit-order"];
+  const repairHardConflict = report.issues.some((issue) => issue.day !== undefined && repairDates.has(itinerary.days[issue.day - 1]?.date ?? "") && issue.level !== "P2"
+    && (hardTimeIssues.includes(issue.code) || args.repair_routes !== undefined && explicitDayIssues.includes(issue.code)));
   const visitConflict = report.issues.some((issue) => ["cross-day-duplicate", "visit-allocation-conflict", "duplicate-scenic-visit"].includes(issue.code));
   const scheduleConflict = scheduleInput && report.issues.some((issue) => (issue.date === scheduleInput.date || issue.day !== undefined && itinerary.days[issue.day - 1]?.date === scheduleInput.date)
-    && ["outside-day-window", "outside-opening-hours", "forbidden-visit", "daily-visit-limit"].includes(issue.code));
+    && [...hardTimeIssues, ...explicitDayIssues, "forbidden-visit", "daily-visit-limit"].includes(issue.code));
   if (report.issue_count.P0 > 0 || (strict && report.issue_count.P1 > 0) || repairHardConflict || visitConflict || scheduleConflict) {
     throw new Error(`行程质量校验未通过；未提交任何修改，${saved ? `仍为版本${saved.revision ?? 0}` : "尚未保存"}。${visitConflict ? "未经用户授权的景点重复或主子点拆分不能保存；repeat_reason只是说明。请仅调整冲突条目，主子点保留主条目并将子点放recommended_spots，不重写其他已通过日期。" : ""}${repairDates.size ? "路线修复不突破开放/可用时间；已有路线证据保留，只调整报告中的冲突条目，再按单日期repair_routes保存，不要重复查询已有路线。" : ""}\n${renderQualityReport(report)}`);
   }
   const routeSummary = repairDates.size ? `路线修复: 仅本地处理${[...repairDates].join("、")}，未联网；${routeMessages.length ? routeMessages.slice(0, 8).join("；") : "已有交通与时间安排无需改变"}${routeMessages.length > 8 ? `；其余${routeMessages.length - 8}项见已保存时间线与质量报告` : ""}` : undefined;
 
   const base = file.slice(0, -5);
+  if (saved && ctx?.protectItineraryQuality && JSON.stringify({ ...saved, revision: 0 }) !== JSON.stringify({ ...itinerary, revision: 0 })) {
+    // 对旧日程应用同一需求和校验口径；新获得的信息单独计作进展。
+    const applied = applyBriefRequirements(saved, brief);
+    const baseline = brief ? { ...applied, constraints: { ...applied.constraints, ...briefDefaults } } : saved;
+    const previous = validateItinerary(baseline);
+    const progress = itineraryQualityProgress(baseline, previous, itinerary, report, { authorizedRevision: Boolean(ctx.dayPlanningScope?.edit || ctx.revisionRequirements || ctx.allowEquivalentRevision) });
+    if (progress.regression || !progress.improved && !ctx.allowEquivalentRevision) {
+      const beforeCodes = new Set(previous.issues.filter((issue) => issue.level !== "P2").map((issue) => issue.code));
+      const added = [...new Set(report.issues.filter((issue) => issue.level !== "P2" && !beforeCodes.has(issue.code)).map((issue) => issue.code))];
+      throw new ToolValidationError([{ code: progress.regression ? "ITINERARY_QUALITY_REGRESSION" : "ITINERARY_NO_QUALITY_PROGRESS", path: "days",
+        message: `候选修订${progress.regression ? "会降低已保存行程质量" : "没有实质改善"}，保留 v${saved.revision ?? 1}。P0/P1 ${previous.issue_count.P0}/${previous.issue_count.P1} → ${report.issue_count.P0}/${report.issue_count.P1}。${added.length ? `新增问题 ${added.join("、")}。` : ""}`,
+        hint: "只修明确问题，沿用其他已核验路段与必去安排。先补证据再提交候选，初次补齐缺失日期或必去仍可交付。" }]);
+    }
+  }
   if (saved !== null && JSON.stringify({ ...saved, revision: 0 }) === JSON.stringify({ ...itinerary, revision: 0 })) {
     let artifactsCurrent = false;
     try {
@@ -857,7 +897,7 @@ function itemDetails(item: ItineraryItem): string {
     item.recommended_spots?.length ? `内部推荐 ${item.recommended_spots.join("、")}` : undefined,
     item.parent_visit ? `所属主景区 ${item.parent_visit.name}` : undefined,
     item.area_group ? `所属区域 ${item.area_group.name}` : undefined,
-    item.opening_hours ? `开放 ${(item.opening_hours.intervals ?? [item.opening_hours]).map((r) => r.opens === "00:00" && r.closes === "24:00" ? "全天" : `${r.opens}-${r.closes}`).join("、")}${item.opening_hours.last_admission ? `，最后入场${item.opening_hours.last_admission}` : ""}` : undefined,
+    item.opening_hours ? `${item.opening_hours.coverage === "partial" ? "已知部分开放时段" : "开放"} ${(item.opening_hours.intervals ?? [item.opening_hours]).map((r) => r.opens === "00:00" && r.closes === "24:00" ? "全天" : `${r.opens}-${r.closes}`).join("、")}${item.opening_hours.last_admission ? `，最后入场${item.opening_hours.last_admission}` : ""}` : undefined,
     item.opening_sessions?.length ? `表演场次 ${item.opening_sessions.map((s) => s.ends ? `${s.starts}-${s.ends}` : s.starts).join("、")}` : undefined,
     item.closed_dates?.length ? `公告闭馆日期 ${item.closed_dates.join("、")}` : undefined,
     item.place_type !== undefined ? `类型 ${item.place_type}` : undefined,

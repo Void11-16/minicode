@@ -3,6 +3,7 @@ import type { ChatProvider, LLMResult, ToolDefinition } from "./provider.ts";
 import type { PromptMessage } from "../core/message.ts";
 import type { ToolCall } from "../core/message.ts";
 import type { TokenUsage } from "../core/usage.ts";
+import { withLangSmithSpan } from "../core/langsmith.ts";
 
 type FetchLike = typeof fetch;
 
@@ -75,6 +76,7 @@ export interface OpenAICompatOptions {
 interface RequestOptions {
   readonly tools?: readonly ToolDefinition[];
   readonly stream?: boolean;
+  readonly fallbackFromStream?: boolean;
   readonly onTextDelta?: (delta: string) => void;
   /** 用户中断信号（/stop）；与超时信号合并 */
   readonly signal?: AbortSignal;
@@ -169,7 +171,27 @@ export class OpenAICompatProvider implements ChatProvider {
   }
 
   /** 唯一的请求入口：流式/非流式、带工具/不带工具全部在这处理 */
-  private async requestCore(
+  private requestCore(
+    history: readonly PromptMessage[],
+    options: RequestOptions,
+  ): Promise<RequestResult> {
+    return withLangSmithSpan("model.request", "llm", {
+      streaming: options.stream === true,
+      tools_available: options.tools?.length ?? 0,
+      fallback_from_stream: options.fallbackFromStream === true,
+    }, async (report) => {
+      const result = await this.requestCoreImpl(history, options);
+      report({
+        prompt_tokens: result.usage?.promptTokens,
+        completion_tokens: result.usage?.completionTokens,
+        total_tokens: result.usage?.totalTokens,
+        returned_tool_calls: result.toolCalls.length,
+      }, result.content || result.toolCalls.length ? undefined : "empty_response");
+      return result;
+    });
+  }
+
+  private async requestCoreImpl(
     history: readonly PromptMessage[],
     options: RequestOptions,
   ): Promise<RequestResult> {
@@ -207,6 +229,7 @@ export class OpenAICompatProvider implements ChatProvider {
           throw error;
         }
         const fallback = await this.requestCore(history, {
+          fallbackFromStream: true,
           ...(options.tools === undefined ? {} : { tools: options.tools }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
@@ -257,15 +280,28 @@ export class OpenAICompatProvider implements ChatProvider {
           : AbortSignal.any([timeoutController.signal, userSignal]);
         let response: Response;
         try {
-          response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
-            method: "POST",
-            signal,
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${this.apiKey}`,
-              Connection: "close",
-            },
-            body: JSON.stringify(body),
+          response = await withLangSmithSpan("model.http_attempt", "chain", { attempt }, async (report) => {
+            try {
+              const reply = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
+                method: "POST",
+                signal,
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${this.apiKey}`,
+                  Connection: "close",
+                },
+                body: JSON.stringify(body),
+              });
+              report({
+                http_status: reply.status,
+                will_retry: RETRYABLE_STATUS.has(reply.status) && attempt < LLM_MAX_ATTEMPTS,
+              }, reply.ok ? undefined : `http_${reply.status}`);
+              return reply;
+            } catch (error) {
+              report({ will_retry: userSignal?.aborted !== true && attempt < LLM_MAX_ATTEMPTS },
+                userSignal?.aborted ? "cancelled" : timeoutController.signal.aborted ? "timeout" : "network");
+              throw error;
+            }
           });
         } finally {
           clearTimeout(timeout);
@@ -302,9 +338,17 @@ export class OpenAICompatProvider implements ChatProvider {
       }
       let textEmitted = false;
       try {
-        return await this.consumeStream(response, (delta) => {
-          textEmitted = true;
-          options.onTextDelta?.(delta);
+        return await withLangSmithSpan("model.stream_attempt", "chain", { attempt }, async (report) => {
+          try {
+            return await this.consumeStream(response, (delta) => {
+              textEmitted = true;
+              options.onTextDelta?.(delta);
+            });
+          } catch (error) {
+            report({ will_retry: !textEmitted && options.signal?.aborted !== true && attempt < LLM_MAX_STREAM_ATTEMPTS },
+              options.signal?.aborted ? "cancelled" : "stream_interrupted");
+            throw error;
+          }
         });
       } catch (error) {
         lastError = error;

@@ -1,0 +1,894 @@
+[
+  {
+    "city": "杭州",
+    "title": "亲子两日游",
+    "request": "规划杭州亲子两日游，随后把首日西湖游览延长到 3 小时。",
+    "comment": "规划 Agent 交接给修订 Agent。后续单独修改时，西湖从 150 分钟延长至 180 分钟，第二天保持原样。",
+    "day": 1,
+    "passed": true,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 7
+    },
+    "tokens": 248696,
+    "requests": 17,
+    "seconds": 36.8,
+    "tools": [
+      {
+        "tool": "save_travel_brief",
+        "round": 1,
+        "ms": 429.9,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "activate_tools",
+        "round": 1,
+        "ms": 8.3,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "search_attractions",
+        "round": 2,
+        "ms": 1840.9,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "search_attractions",
+        "round": 3,
+        "ms": 1862.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 4,
+        "ms": 336.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "search_stays",
+        "round": 5,
+        "ms": 605.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "search_restaurants",
+        "round": 5,
+        "ms": 1074.8,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_travel_brief",
+        "round": 6,
+        "ms": 0,
+        "execution": "blocked",
+        "outcome": "ok"
+      },
+      {
+        "tool": "search_restaurants",
+        "round": 7,
+        "ms": 1050.6,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 7,
+        "ms": 0,
+        "execution": "blocked",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 8,
+        "ms": 274.7,
+        "execution": "executed",
+        "outcome": "error"
+      },
+      {
+        "tool": "search_stays",
+        "round": 9,
+        "ms": 569.9,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "search_stays",
+        "round": 10,
+        "ms": 560.7,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 11,
+        "ms": 550.6,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 12,
+        "ms": 17.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 13,
+        "ms": 0,
+        "execution": "blocked",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 14,
+        "ms": 212.9,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 15,
+        "ms": 14.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 15,
+        "ms": 8.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 16,
+        "ms": 1234.4,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 16,
+        "ms": 825.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 17,
+        "ms": 131.9,
+        "execution": "executed",
+        "outcome": "ok"
+      }
+    ],
+    "before": {
+      "version": 4,
+      "items": [
+        {
+          "name": "酒店",
+          "start": "09:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "酒店 → 杭州西湖风景名胜区",
+          "start": "09:00",
+          "end": "10:23",
+          "kind": "transport"
+        },
+        {
+          "name": "杭州西湖风景名胜区",
+          "start": "10:23",
+          "end": "12:53",
+          "kind": "visit"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "12:53",
+          "end": "13:38",
+          "kind": "rest"
+        },
+        {
+          "name": "杭州西湖风景名胜区 → 杭州西湖风景名胜区-郭庄",
+          "start": "13:38",
+          "end": "14:44",
+          "kind": "transport"
+        },
+        {
+          "name": "杭州西湖风景名胜区-郭庄",
+          "start": "14:44",
+          "end": "15:44",
+          "kind": "visit"
+        },
+        {
+          "name": "杭州西湖风景名胜区-郭庄 → 酒店",
+          "start": "15:44",
+          "end": "16:57",
+          "kind": "transport"
+        },
+        {
+          "name": "酒店",
+          "start": "16:57",
+          "end": "",
+          "kind": "accommodation"
+        }
+      ]
+    },
+    "final": {
+      "version": 5,
+      "items": [
+        {
+          "name": "酒店",
+          "start": "09:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "酒店 → 杭州西湖风景名胜区",
+          "start": "09:00",
+          "end": "10:23",
+          "kind": "transport"
+        },
+        {
+          "name": "杭州西湖风景名胜区",
+          "start": "10:23",
+          "end": "13:23",
+          "kind": "visit"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "13:23",
+          "end": "14:08",
+          "kind": "rest"
+        },
+        {
+          "name": "杭州西湖风景名胜区 → 杭州西湖风景名胜区-郭庄",
+          "start": "14:08",
+          "end": "15:14",
+          "kind": "transport"
+        },
+        {
+          "name": "杭州西湖风景名胜区-郭庄",
+          "start": "15:14",
+          "end": "16:14",
+          "kind": "visit"
+        },
+        {
+          "name": "杭州西湖风景名胜区-郭庄 → 酒店",
+          "start": "16:14",
+          "end": "17:27",
+          "kind": "transport"
+        },
+        {
+          "name": "酒店",
+          "start": "17:27",
+          "end": "",
+          "kind": "accommodation"
+        }
+      ]
+    }
+  },
+  {
+    "city": "北京",
+    "title": "景点调序",
+    "request": "把北京古代建筑博物馆排到天坛前面，保留两个景点的游览时长。",
+    "comment": "按新顺序安排两个景点，分别保留 60 和 150 分钟。",
+    "day": 1,
+    "passed": true,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 4
+    },
+    "tokens": 51434,
+    "requests": 4,
+    "seconds": 12.7,
+    "tools": [
+      {
+        "tool": "save_travel_brief",
+        "round": 1,
+        "ms": 286.5,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 2,
+        "ms": 6.2,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 2,
+        "ms": 1373.8,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 2,
+        "ms": 2799.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 3,
+        "ms": 1161.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 4,
+        "ms": 444.5,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 5,
+        "ms": 61.8,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 6,
+        "ms": 524.4,
+        "execution": "executed",
+        "outcome": "ok"
+      }
+    ],
+    "before": {
+      "version": 1,
+      "items": [
+        {
+          "name": "北京南站",
+          "start": "13:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "13:00",
+          "end": "13:45",
+          "kind": "rest"
+        },
+        {
+          "name": "北京南站 → 天坛公园",
+          "start": "13:45",
+          "end": "14:23",
+          "kind": "transport"
+        },
+        {
+          "name": "天坛公园",
+          "start": "14:23",
+          "end": "16:53",
+          "kind": "visit"
+        },
+        {
+          "name": "天坛公园 → 北京古代建筑博物馆",
+          "start": "16:53",
+          "end": "17:28",
+          "kind": "transport"
+        },
+        {
+          "name": "北京古代建筑博物馆",
+          "start": "17:28",
+          "end": "18:28",
+          "kind": "visit"
+        },
+        {
+          "name": "北京古代建筑博物馆 → 北京南站",
+          "start": "18:28",
+          "end": "19:01",
+          "kind": "transport"
+        }
+      ]
+    },
+    "final": {
+      "version": 3,
+      "items": [
+        {
+          "name": "北京南站",
+          "start": "13:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "13:00",
+          "end": "13:45",
+          "kind": "rest"
+        },
+        {
+          "name": "北京南站 → 北京古代建筑博物馆",
+          "start": "13:45",
+          "end": "13:53",
+          "kind": "transport"
+        },
+        {
+          "name": "北京古代建筑博物馆",
+          "start": "13:53",
+          "end": "14:53",
+          "kind": "visit"
+        },
+        {
+          "name": "北京古代建筑博物馆 → 天坛公园",
+          "start": "14:53",
+          "end": "15:00",
+          "kind": "transport"
+        },
+        {
+          "name": "天坛公园",
+          "start": "15:00",
+          "end": "17:30",
+          "kind": "visit"
+        },
+        {
+          "name": "天坛公园 → 北京南站",
+          "start": "17:30",
+          "end": "17:41",
+          "kind": "transport"
+        }
+      ]
+    }
+  },
+  {
+    "city": "西安",
+    "title": "提前结束",
+    "request": "第二天最晚 16:15 结束，其他日期不变。",
+    "comment": "调整大雁塔游览安排，将当天结束时间提前到 16:00。",
+    "day": 2,
+    "passed": true,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 12
+    },
+    "tokens": 65168,
+    "requests": 6,
+    "seconds": 15.6,
+    "tools": [
+      {
+        "tool": "save_travel_brief",
+        "round": 1,
+        "ms": 79.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 2,
+        "ms": 21.3,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 3,
+        "ms": 3325.7,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 3,
+        "ms": 1755.3,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 4,
+        "ms": 23.3,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 5,
+        "ms": 976.4,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 6,
+        "ms": 1637.4,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 7,
+        "ms": 114.0,
+        "execution": "executed",
+        "outcome": "ok"
+      }
+    ],
+    "before": {
+      "version": 12,
+      "items": [
+        {
+          "name": "大雁塔",
+          "start": "10:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "大雁塔 → 陕西历史博物馆",
+          "start": "10:00",
+          "end": "10:38",
+          "kind": "transport"
+        },
+        {
+          "name": "陕西历史博物馆",
+          "start": "10:38",
+          "end": "13:38",
+          "kind": "visit"
+        },
+        {
+          "name": "午餐休整 · 附近候选餐厅自选",
+          "start": "13:38",
+          "end": "14:23",
+          "kind": "rest"
+        },
+        {
+          "name": "陕西历史博物馆 → 大雁塔",
+          "start": "14:23",
+          "end": "15:00",
+          "kind": "transport"
+        },
+        {
+          "name": "大雁塔",
+          "start": "15:00",
+          "end": "17:00",
+          "kind": "visit"
+        },
+        {
+          "name": "大雁塔",
+          "start": "17:00",
+          "end": "",
+          "kind": "accommodation"
+        }
+      ]
+    },
+    "final": {
+      "version": 13,
+      "items": [
+        {
+          "name": "大雁塔",
+          "start": "10:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "大雁塔 → 陕西历史博物馆",
+          "start": "10:00",
+          "end": "10:38",
+          "kind": "transport"
+        },
+        {
+          "name": "陕西历史博物馆",
+          "start": "10:38",
+          "end": "13:38",
+          "kind": "visit"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "13:38",
+          "end": "14:23",
+          "kind": "rest"
+        },
+        {
+          "name": "陕西历史博物馆 → 大雁塔",
+          "start": "14:23",
+          "end": "15:00",
+          "kind": "transport"
+        },
+        {
+          "name": "大雁塔",
+          "start": "15:00",
+          "end": "16:00",
+          "kind": "visit"
+        },
+        {
+          "name": "大雁塔",
+          "start": "16:00",
+          "end": "",
+          "kind": "accommodation"
+        }
+      ]
+    }
+  },
+  {
+    "city": "苏州",
+    "title": "未通过案例",
+    "request": "第一天先去狮子林，再游览拙政园。",
+    "comment": "顺序已调整，但仍有一段交通待核实，留下 1 项 P1，综合验收未通过。",
+    "day": 1,
+    "passed": false,
+    "issues": {
+      "P0": 0,
+      "P1": 1,
+      "P2": 7
+    },
+    "tokens": 207030,
+    "requests": 16,
+    "seconds": 31.0,
+    "tools": [
+      {
+        "tool": "save_travel_brief",
+        "round": 1,
+        "ms": 192.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 2,
+        "ms": 16.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "get_place_visit_info",
+        "round": 2,
+        "ms": 2984.8,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 3,
+        "ms": 15.5,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 3,
+        "ms": 1126.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 4,
+        "ms": 459.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 5,
+        "ms": 97.7,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 6,
+        "ms": 804.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 7,
+        "ms": 148.0,
+        "execution": "cache_hit",
+        "outcome": "ok"
+      },
+      {
+        "tool": "load_itinerary",
+        "round": 8,
+        "ms": 8.5,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 9,
+        "ms": 475.4,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 10,
+        "ms": 439.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 11,
+        "ms": 249.7,
+        "execution": "executed",
+        "outcome": "error"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 12,
+        "ms": 146.1,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 12,
+        "ms": 103.0,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 13,
+        "ms": 479.4,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "read_file",
+        "round": 14,
+        "ms": 2.9,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 15,
+        "ms": 210.2,
+        "execution": "cache_hit",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 16,
+        "ms": 152.9,
+        "execution": "executed",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 17,
+        "ms": 243.2,
+        "execution": "cache_hit",
+        "outcome": "ok"
+      },
+      {
+        "tool": "plan_day_routes",
+        "round": 18,
+        "ms": 10.9,
+        "execution": "blocked",
+        "outcome": "ok"
+      },
+      {
+        "tool": "save_itinerary",
+        "round": 19,
+        "ms": 175.8,
+        "execution": "cache_hit",
+        "outcome": "ok"
+      }
+    ],
+    "before": {
+      "version": 9,
+      "items": [
+        {
+          "name": "酒店",
+          "start": "10:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "酒店 → 拙政园",
+          "start": "10:00",
+          "end": "11:02",
+          "kind": "transport"
+        },
+        {
+          "name": "拙政园",
+          "start": "11:02",
+          "end": "13:02",
+          "kind": "visit"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "13:02",
+          "end": "13:47",
+          "kind": "rest"
+        },
+        {
+          "name": "拙政园 → 狮子林",
+          "start": "13:47",
+          "end": "13:55",
+          "kind": "transport"
+        },
+        {
+          "name": "狮子林",
+          "start": "13:55",
+          "end": "15:15",
+          "kind": "visit"
+        },
+        {
+          "name": "狮子林 → 酒店",
+          "start": "15:15",
+          "end": "16:11",
+          "kind": "transport"
+        },
+        {
+          "name": "酒店",
+          "start": "16:11",
+          "end": "",
+          "kind": "accommodation"
+        }
+      ]
+    },
+    "final": {
+      "version": 12,
+      "items": [
+        {
+          "name": "酒店",
+          "start": "09:00",
+          "end": "",
+          "kind": "accommodation"
+        },
+        {
+          "name": "酒店 → 狮子林",
+          "start": "09:00",
+          "end": "09:09",
+          "kind": "transport"
+        },
+        {
+          "name": "狮子林",
+          "start": "09:09",
+          "end": "10:29",
+          "kind": "visit"
+        },
+        {
+          "name": "狮子林 → 拙政园",
+          "start": "10:29",
+          "end": "10:37",
+          "kind": "transport"
+        },
+        {
+          "name": "拙政园",
+          "start": "10:37",
+          "end": "12:37",
+          "kind": "visit"
+        },
+        {
+          "name": "午餐与午休",
+          "start": "12:37",
+          "end": "13:22",
+          "kind": "rest"
+        },
+        {
+          "name": "拙政园 → 酒店",
+          "start": "13:22",
+          "end": "13:31",
+          "kind": "transport"
+        },
+        {
+          "name": "酒店",
+          "start": "13:31",
+          "end": "",
+          "kind": "accommodation"
+        }
+      ]
+    }
+  }
+]

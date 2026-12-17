@@ -9,7 +9,7 @@ import { extractOpeningFacts, openingHoursFor, lastAdmissionFor, OPENING_POLICY_
 import { TravelEvidenceStore, evidenceId } from "../src/tools/travel-evidence.ts";
 import { createVisitInfoTool } from "../src/tools/place-visit-info.ts";
 import { ToolRegistry } from "../src/tools/tool.ts";
-import { createSaveItineraryTool } from "../src/tools/itinerary.ts";
+import { createSaveItineraryTool, inspectItinerary } from "../src/tools/itinerary.ts";
 import { parseItinerary } from "../src/tools/itinerary-schema.ts";
 import { validateItinerary } from "../src/tools/itinerary-validator.ts";
 import { ToolDiagnostics } from "../src/core/tool-diagnostics.ts";
@@ -155,11 +155,18 @@ test("部分字段未找到不把其余已提取字段误报成服务失败", as
 test("旧策略的无依据缓存和主子点误归属字段不复用，损坏的月日范围不加载", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "opening-version-")); t.after(() => rm(root, { recursive: true, force: true }));
   const args = { city, place: name }, key = evidenceId(["get_place_visit_info", queryKeyArgs("get_place_visit_info", args)]);
-  const fact = extractOpeningFacts(city, name, [source("09:00-17:00")], ["hours"])[0]!;
+  const fact = extractOpeningFacts(city, name, [source("开放时间09:00-17:00")], ["hours"])[0]!;
   await mkdir(join(root, ".minicode"));
-  await writeFile(join(root, ".minicode/travel-evidence.json"), JSON.stringify({ opening_facts: [{ ...fact, policy_version: 4 }], query_log: [{ key, tool: "get_place_visit_info", city, entity: name, topic: "开放时间", status: "unavailable", at: Date.now(), closure_policy_version: CLOSURE_POLICY_VERSION, opening_policy_version: OPENING_POLICY_VERSION - 1 }] }));
+  const oldHours = { ...fact, policy_version: 11, value: [{ opens: "08:00", closes: "23:00" }] };
+  await writeFile(join(root, ".minicode/travel-evidence.json"), JSON.stringify({ opening_facts: [oldHours], query_log: [{ key, tool: "get_place_visit_info", city, entity: name, topic: "开放时间", status: "unavailable", at: Date.now(), closure_policy_version: CLOSURE_POLICY_VERSION, opening_policy_version: OPENING_POLICY_VERSION - 1 }] }));
   const evidence = new TravelEvidenceStore(root); await evidence.load();
   assert.equal(evidence.queryRecord(key), undefined); assert.equal(evidence.openingFactsFor(city, name).hours, undefined);
+  const plan = parseItinerary({ title: "旧开放时段", constraints: { destination: city }, days: [{ date: "2026-11-06", items: [
+    { id: "visit", type: "visit", name, opening_hours: { ...oldHours.value[0], source: palaceUrl }, opening_evidence_ids: [oldHours.id] },
+  ] }] });
+  const refreshed = inspectItinerary(plan, evidence).itinerary.days[0]!.items[0]!;
+  assert.equal(refreshed.opening_hours, undefined);
+  assert.equal(refreshed.opening_evidence_ids, undefined);
   assert.equal(validOpeningFact({ ...fact, value: [{ opens: "09:00", closes: "17:00", start_month_day: "02-30", end_month_day: "03-31" }] }), false);
 });
 
@@ -204,7 +211,7 @@ test("搜索和正文共用四次请求上限，正文最多两页", async () =>
     return new Response("没有开放信息");
   }) as typeof fetch, { name: "test", async search() { searches++; return [1, 2, 3].map((id) => ({ title: `南昌测试公园参观指南${id}`, snippet: "", url: `https://example.com/${id}` })); } });
   await tool.execute({ city: "南昌", place: "测试公园" });
-  assert.equal(searches + requests, 4); assert.equal(pages, 2);
+  assert.equal(searches + requests, 4); assert.ok(pages <= 2, "无新增候选时应给后续搜索留预算，不要求读满正文配额");
 });
 
 test("DuckDuckGo图片挑战不能当成无结果的正常搜索", () => {
@@ -235,7 +242,7 @@ test("天气条件暂停不能变成从公告日期起持续关闭", () => {
   assert.equal(facts.find((f) => f.field === "notices")!.status, "not_found");
 });
 
-test("厦门实测的双横线和全角冒号保留分季时段并选较早闭园", () => {
+test("厦门实测的双横线和全角冒号保留分季时段，跨源分歧保留待确认", () => {
   const garden = { title: "厦门园林植物园", url: "https://www.xiamenbg.cn/Dp/time",
     snippet: "植物园开放时间 ： 5月1日-10月7日 6:30——18:00 10月8日-次年4月30日 6：30——17：30" };
   const [hours] = extractOpeningFacts("厦门", garden.title, [garden], ["hours"]);
@@ -245,7 +252,8 @@ test("厦门实测的双横线和全角冒号保留分季时段并选较早闭�
     { title: "南普陀寺", url: "https://example.com/visit", snippet: "每日开放时间08:00--19:00" },
     { title: "南普陀寺", url: "https://example.org/visit", snippet: "每日开放时间08:00-19:30" },
   ], ["hours"]);
-  assert.equal(openingHoursFor(temple)?.closes, "19:00");
+  assert.equal(temple?.status, "conflicting");
+  assert.equal(openingHoursFor(temple), undefined);
 });
 
 test("同一任务验证码退避后，360跳转与正文仍计入同一个四次请求预算", async () => {
@@ -289,7 +297,9 @@ test("被拦截的部分开放查询保留已有字段，缺失字段不写负�
   const run = () => registry.execute("get_place_visit_info", JSON.stringify(args), f.ctx);
   const result = await diagnostics.run({ id: "partial-blocked", name: "get_place_visit_info", arguments: JSON.stringify(args) }, 1, async () => ({ output: await run() }));
   assert.match(result.output, /开放信息查询受阻，待确认字段：notices/);
-  assert.equal(diagnostics.records[0]!.query_status, "failed");
+  assert.equal(diagnostics.records[0]!.query_status, "returned");
+  assert.equal(diagnostics.records[0]!.visit_info?.outcome, "partial");
+  assert.deepEqual(diagnostics.records[0]!.visit_info?.pending, ["notices"]);
   assert.equal(f.evidence.openingFactsFor(city, name).hours?.status, "verified");
   assert.equal(f.evidence.openingFactsFor(city, name).notices, undefined);
 });
@@ -309,7 +319,7 @@ test("熊猫基地官网票务表分别回填分季闭园和最后入园", async
     const url = "https://www.panda.org.cn/cn/service/ticket/";
     if (String(input).includes("bing.com")) return new Response(searchCard(place, url));
     assert.equal(String(input), url);
-    return new Response("<main><p>1月、2月、11月、12月入园时间:8:00-16:30;闭园时间:17:30；</p><p>3月至10月入园时间:7:30-17:00;闭园时间:18:00</p></main>");
+    return new Response(`<title>${place}</title><main><p>1月、2月、11月、12月入园时间:8:00-16:30;闭园时间:17:30；</p><p>3月至10月入园时间:7:30-17:00;闭园时间:18:00</p></main>`);
   }) as typeof fetch);
   const output = await tool.execute({ city: "成都", place });
   assert.match(output, /hours: verified .*17:30.*18:00/);
@@ -381,7 +391,7 @@ test("国博官网常规时段和季节延长分别回填，预约分时不变�
     const url = "https://www.chnmuseum.cn/cg/";
     if (String(input).includes("bing.com")) return new Response(searchCard("中国国家博物馆", url));
     assert.equal(String(input), url);
-    return new Response(`<article><h2>一、开放时间：</h2>
+    return new Response(`<title>中国国家博物馆</title><article><h2>一、开放时间：</h2>
       <p>本馆每日9:00—17:00（16:00停止入馆），周一闭馆（法定节假日除外）。</p>
       <p>观众需求高峰期6月1日至10月31日延长开放至17:30（16:30停止入馆）。</p>
       <p>每日分为9:00—11:00、11:00—13:30、13:30—16:00（6月1日—10月31日第三时段为13:30—16:30）三个预约入馆时段，预约放票时间为每日17:00。</p></article>`);
@@ -420,9 +430,9 @@ test("搜索发现的官网入口缺少时刻，首个同站链接失败后仍�
     const url = String(input);
     requests.push(url);
     if (url.includes("bing.com")) return new Response(searchCard(name));
-    if (url.endsWith("/Visit.html")) return new Response('<nav><a href="/hours">开放时间</a><a href="/guide">参观须知</a></nav>');
+    if (url.endsWith("/Visit.html")) return new Response(`<title>${name}</title><nav><a href="/hours">开放时间</a><a href="/guide">参观须知</a></nav>`);
     if (url.endsWith("/hours")) return new Response("下线", { status: 404 });
-    return new Response('<article><p>开放时间09:00-17:00</p><p>周一闭馆</p></article>');
+    return new Response(`<title>${name}参观指南</title><article><p>开放时间09:00-17:00</p><p>周一闭馆</p></article>`);
   });
   const output = await tool.execute({ place: name, city }, { workspace: "." });
   assert.equal(new URL(requests[0]!).hostname, "www.bing.com");
@@ -455,6 +465,39 @@ test("苏博搜索标题缺少馆区仍可读正文，取本馆时段及闭馆�
   assert.equal(facts.closure?.field, "closure");
   assert.deepEqual(facts.closure.value?.closed_on, ["Monday"]);
   assert.doesNotMatch(output, /20:00|周二闭馆/);
+});
+
+test("苏博官网预约须知只核实可参观的时段", () => {
+  const place = "苏州博物馆本馆", city = "苏州", title = "预约- 苏州博物馆";
+  const url = "https://www.szmuseum.com/Other/ReservationTip";
+  const snippet = "苏州博物馆本馆开放时间为每周二至周日9:00-17:00(16:00停止入馆)；周一闭馆(法定节假日除外)；夜间延长开放等特殊情况按照开放公告执行；苏州博物馆本馆实行实名制全预约制度,观众可提前七天通过线上渠道进行参观预约(系统服务时间:每日8:00-23:00)；如未提前预约且参观当日仍有余票时,观众可在当日进行预约";
+  const fields = ["hours", "closure", "last_admission"] as const;
+  for (const text of [snippet, snippet.replace("系统服务时间", "线上预约服务时间"), snippet.replace("系统服务时间", "客服服务时间"),
+    "苏州博物馆本馆开放时间为每周二至周日9:00-17:00(16:00停止入馆)，预约系统服务时间:每日8:00-23:00；周一闭馆(法定节假日除外)",
+    "周一预约时间8:00-23:00，苏州博物馆本馆开放时间为每周二至周日9:00-17:00(16:00停止入馆)；周一闭馆(法定节假日除外)",
+    "苏州博物馆本馆开放时间为每周二至周日9:00-17:00(16:00停止入馆)，预约系统全天开放；周一闭馆(法定节假日除外)"]) {
+    const [hours, closure, admission] = extractOpeningFacts(city, place, [{ title, url, snippet: text }], fields);
+    assert.equal(hours?.status, "verified", text);
+    assert.equal(openingHoursFor(hours), undefined);
+    assert.equal(openingHoursFor(hours, "2026-11-23"), undefined);
+    assert.deepEqual(openingHoursFor(hours, "2026-11-24", admission)?.intervals, [{ opens: "09:00", closes: "17:00" }]);
+    assert.equal(lastAdmissionFor(admission, "2026-11-24"), "16:00");
+    assert.deepEqual(closure?.value, { closed_on: ["Monday"], holiday_exception: true });
+    assert.match(hours!.sources[0]!.quote, /开放时间为每周二至周日9:00-17:00/);
+    assert.doesNotMatch(hours!.sources[0]!.quote, /23:00|预约系统/);
+  }
+});
+
+test("正文保留时段用途的表头，无法确认用途的区间不入库", () => {
+  const html = "<article><h2>开放时间</h2><p>09:00-17:00</p><h2>预约系统服务时间</h2><p>08:00-23:00</p></article>";
+  const [hours] = extractOpeningFacts(city, name, [source(openingPageSnippet(html)!)], ["hours"]);
+  assert.deepEqual(openingHoursFor(hours)?.intervals, [{ opens: "09:00", closes: "17:00" }]);
+  assert.doesNotMatch(hours!.sources[0]!.quote, /23:00/);
+  for (const text of ["08:00-23:00", `${name}自助换票 08:00-23:00`]) {
+    const [unknown] = extractOpeningFacts(city, name, [source(text)], ["hours"]);
+    assert.equal(unknown?.status, "needs_confirmation");
+    assert.equal(unknown.value, undefined);
+  }
 });
 
 test("馆名加括号与连续写法等价，母馆和其他馆区的时段不归到目标馆区", () => {

@@ -12,3 +12,16 @@ plans/*
 plans/profiles/*
 !plans/profiles/模板/
 eval/compare/
+
+# Local credentials, private notes and unredacted trace exports
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+docs/*-and-interview.md
+/xian-3day-agent-trace.html
+/xian-3day-plan-review.html
+/xian-3day-trace-pages/
+deploy/searxng/settings.yml

@@ -34,7 +34,7 @@ const toolCall = (id: string, args: Record<string, unknown>): LLMResult => ({ ty
 
 const addToSecondDay = "第二天的行程太少了，帮我追加可以去的地方";
 
-test("局部追加只保存第二天，保护原游览时长，回复保存的增量", async (t) => {
+test("局部追加只保存第二天，保护原游览时长，未核验完则交付增量草稿", async (t) => {
   const second = { ...day(1), items: [{ ...day(1).items[0]!, end_time: "13:00", planned_duration_min: 180, time_locked: true }] };
   const f = await fixture(t, [day(0), second]);
   assert.equal(localDayEditScope(f.session.travelState, addToSecondDay)?.date, dates[1]);
@@ -50,7 +50,7 @@ test("局部追加只保存第二天，保护原游览时长，回复保存的�
     if (n === 1) return toolCall("wrong-day", { title: f.title, days: [day(2)] });
     if (n === 2) return toolCall("shrink", { title: f.title, schedule: { date: dates[1], start: "10:00", visits: [{ name: names[1], duration_min: 75 }, { name: "丁公园", duration_min: 30 }] } });
     if (n === 3) return toolCall("append", { title: f.title, schedule: { date: dates[1], start: "10:00", visits: [{ name: names[1] }, { name: "丁公园", duration_min: 30 }] } });
-    throw new Error("保存后不应再请求模型");
+    return { type: "text", content: "当前缺少路线查询工具，无法完成交通核验。" };
   } };
   const agent = new ChatAgent(f.session, provider, f.registry, f.root);
   const reply = await agent.run(addToSecondDay, { cumulativeBudget: budget(), maxToolRounds: 10 });
@@ -62,9 +62,10 @@ test("局部追加只保存第二天，保护原游览时长，回复保存的�
   assert.equal(old?.planned_duration_min, 180);
   assert.equal(old?.time, "10:00");
   assert.equal(old?.time_locked, true);
-  assert.equal(calls.length, 3);
+  assert.ok(calls.length > 3 && calls.length <= 6, reply);
   assert.match(reply, /修改第 2 天/);
   assert.match(reply, /新增 丁公园/);
+  assert.match(reply, /本次修改尚未完成验收/);
   assert.doesNotMatch(reply, /各日期已按独立额度尝试/);
   assert.ok(agent.history.some((message) => message.role === "tool" && message.content.includes("DAY_TASK_FROZEN")));
   assert.ok(agent.history.some((message) => message.role === "tool" && /180 分钟改为 75 分钟/.test(message.content)));

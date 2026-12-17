@@ -7,11 +7,11 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { ChatAgent } from "../agent/agent.ts";
+import { createTravelAgent } from "../agent/travel-agent.ts";
 import {
   BASE_SYSTEM_PROMPT,
-  TRAVEL_PROMPT_VERSION,
-  TRAVEL_SYSTEM_PROMPT,
+  activeTravelPrompt,
+  activeTravelPromptVersion,
   composeSystemPrompt,
   readWorkspaceRules,
 } from "../agent/prompt.ts";
@@ -143,7 +143,8 @@ export async function runNewLiveSuite(options: NewLiveRunOptions): Promise<EvalR
     },
     model: context.model,
     prompt: {
-      version: TRAVEL_PROMPT_VERSION,
+      agent_mode: context.config.travelAgentMode ?? "dual",
+      version: activeTravelPromptVersion(),
       static_sha256: staticPromptHash(),
       custom_sha256: customPromptHash(context.config.systemPrompt),
     },
@@ -301,7 +302,7 @@ function requireComparableContext(manifest: EvalRunManifest, context: LiveContex
     );
   }
   if (
-    manifest.prompt.version !== TRAVEL_PROMPT_VERSION ||
+    manifest.prompt.version !== activeTravelPromptVersion() ||
     manifest.prompt.static_sha256 !== staticPromptHash()
   ) {
     throw new Error("旅行提示词已变化，不能把新旧提示词混在同一个批次；请新建批次");
@@ -309,6 +310,7 @@ function requireComparableContext(manifest: EvalRunManifest, context: LiveContex
   if (manifest.prompt.custom_sha256 !== customPromptHash(context.config.systemPrompt)) {
     throw new Error("自定义系统提示词已变化，不能把新旧提示词混在同一个批次；请新建批次");
   }
+  if ((manifest.prompt.agent_mode ?? "single") !== (context.config.travelAgentMode ?? "dual")) throw new Error("Agent执行模式已变化，不能把单双Agent混在同一个批次；请新建批次");
   if (
     manifest.pricing.input_per_million_tokens !== context.pricing.input_per_million_tokens ||
     manifest.pricing.output_per_million_tokens !== context.pricing.output_per_million_tokens
@@ -342,7 +344,7 @@ async function executeCases(
     const worldRuntime = snapshot ? new FrozenWorldRuntime(snapshot.world) : undefined;
     const makePrompt = () => composeAttemptPrompt(evalCase, directory, context.config);
     const systemPrompt = worldRuntime ? worldRuntime.run(makePrompt) : makePrompt();
-    const prompt = promptInfo(systemPrompt, context.config.systemPrompt);
+    const prompt = promptInfo(systemPrompt, context.config.systemPrompt, context.config.travelAgentMode ?? "dual");
     let preliminary = attemptRecord({
       evalCase,
       attempt,
@@ -444,11 +446,12 @@ async function runAttempt(input: {
   readonly onProgress?: (message: string) => void;
   readonly frozenWorld?: boolean;
 }): Promise<EvalAttemptRecord> {
-  const registry = createDefaultRegistry({ writeRoot: input.directory, workspace: input.directory, allowCommands: !input.frozenWorld });
+  const registry = createDefaultRegistry({ writeRoot: input.directory, workspace: input.directory, allowCommands: !input.frozenWorld,
+    search: input.context.config, searchProvider: input.frozenWorld ? null : undefined });
   const provider = providerFor(input.context, input.systemPrompt);
   const session = new Session();
   session.setTravelMode(true);
-  const agent = new ChatAgent(session, provider, registry, input.directory);
+  const agent = createTravelAgent({ session, plannerProvider: provider, modifierProvider: prompt => providerFor(input.context, prompt), tools: registry, workspace: input.directory, config: input.context.config });
   const cumulativeBudget = createExecutionBudget(session, input.context.config, {
     inputPerM: input.context.pricing.input_per_million_tokens,
     outputPerM: input.context.pricing.output_per_million_tokens,
@@ -461,7 +464,7 @@ async function runAttempt(input: {
   let toolCalls = 0;
   let completionRetries = 0;
   const extensions: EvalBudgetExtension[] = [];
-  let previousFingerprint: string | undefined;
+  let previousProgress: Awaited<ReturnType<typeof assessToolBudget>>["progress"];
 
   const runTurn = (message: string): Promise<string> =>
     agent.run(message, {
@@ -492,14 +495,14 @@ async function runAttempt(input: {
         if (input.frozenWorld) return false;
         const assessment = await assessToolBudget({
           rootDir: input.directory,
-          previousFingerprint,
+          previousProgress,
           session,
           initialLimit: initialRounds,
           currentLimit: current,
           ceiling: cumulativeBudget.maxRounds,
           extensionStep: EVAL_BUDGET_EXTENSION_STEP,
         });
-        previousFingerprint = assessment.fingerprint;
+        if (assessment.progress) previousProgress = assessment.progress;
         if (!assessment.canContinue || !assessment.repair.canImprove) {
           return {
             continue: false,
@@ -851,18 +854,19 @@ export function attemptRecord(input: {
   };
 }
 
-function promptInfo(systemPrompt: string, customPrompt: string | undefined): EvalPromptInfo {
+function promptInfo(systemPrompt: string, customPrompt: string | undefined, agentMode: "dual" | "single"): EvalPromptInfo {
   return {
-    version: TRAVEL_PROMPT_VERSION,
+    version: activeTravelPromptVersion(),
     static_sha256: staticPromptHash(),
     custom_sha256: customPromptHash(customPrompt),
     rendered_sha256: sha256(systemPrompt),
     kind: customPrompt === undefined || customPrompt.trim() === "" ? "default" : "custom",
+    agent_mode: agentMode,
   };
 }
 
 function staticPromptHash(): string {
-  return sha256([BASE_SYSTEM_PROMPT, TRAVEL_SYSTEM_PROMPT].join("\n"));
+  return sha256([BASE_SYSTEM_PROMPT, activeTravelPrompt()].join("\n"));
 }
 
 function customPromptHash(customPrompt: string | undefined): string {

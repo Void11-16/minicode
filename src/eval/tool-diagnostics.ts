@@ -48,6 +48,7 @@ export function summarizeToolDiagnostics(diagnostics: Pick<ToolDiagnostics, "rec
   const openingCalls = executed.filter((r) => r.opening_fields !== undefined), requestedFields = openingCalls.reduce((sum, r) => sum + r.opening_fields!.requested.length, 0);
   const extractedFields = openingCalls.reduce((sum, r) => sum + r.opening_fields!.extracted.length, 0);
   const openingIds = new Set(openingCalls.flatMap((r) => r.opening_fields!.evidence_ids));
+  const visitLookups = executed.flatMap((record) => record.visit_info ? [record.visit_info] : []);
   const savedOpening = itinerary ? new Set(itinerary.days.flatMap((day) => day.items.flatMap((item) => item.opening_evidence_ids ?? [])))
     : records.filter((r) => r.tool === "save_itinerary" && r.outcome === "ok" && r.opening_saved_ids !== undefined).at(-1)?.opening_saved_ids;
   const savedOpeningIds = savedOpening === undefined ? undefined : new Set(savedOpening);
@@ -65,7 +66,9 @@ export function summarizeToolDiagnostics(diagnostics: Pick<ToolDiagnostics, "rec
       failed: queryExecuted.filter((r) => r.outcome !== "ok" || (r.query_status === "failed" && r.evidence_keys.length === 0)).length,
       unknown: queryExecuted.filter((r) => r.query_status === undefined && r.evidence_keys.length === 0 && r.outcome === "ok").length,
       duplicate_requests: repeats, keyed_requests: keyed, duplicate_request_rate: ratio(repeats, keyed) },
-    opening: { calls: openingCalls.length, source_return_rate: ratio(openingCalls.filter((r) => r.opening_fields!.retrieved_sources > 0).length, openingCalls.length),
+    opening: { calls: openingCalls.length, lookup_outcomes: counts(visitLookups.map((lookup) => lookup.outcome)),
+      searched_without_notice: visitLookups.filter((lookup) => lookup.notices === "searched_no_match").length,
+      source_return_rate: ratio(openingCalls.filter((r) => r.opening_fields!.retrieved_sources > 0).length, openingCalls.length),
       page_content_return_rate: ratio(openingCalls.filter((r) => (r.opening_fields!.body_sources ?? 0) > 0).length, openingCalls.length),
       requested_fields: requestedFields, extracted_fields: extractedFields, extraction_rate: ratio(extractedFields, requestedFields),
       returned_unique_fields: openingIds.size, final_retained_fields: retained, retention_rate: retained === null ? null : ratio(retained, openingIds.size),

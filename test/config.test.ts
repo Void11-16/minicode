@@ -18,14 +18,14 @@ async function tempConfigFile(): Promise<string> {
 test("ConfigStore set/clear 往返", async () => {
   const store = new ConfigStore(await tempConfigFile());
 
-  const saved = await store.set("deepseek_api_key", "sk-test-1234567890");
-  assert.equal(saved.deepseekApiKey, "sk-test-1234567890");
+  const saved = await store.set("deepseek_api_key", "sk-test");
+  assert.equal(saved.deepseekApiKey, "sk-test");
   assert.equal(saved.provider, "auto");
   // 别名 + 磁盘持久化
   const store2 = new ConfigStore((store as unknown as { file: string }).file);
   const saved2 = await store2.set("ds_model", "deepseek-reasoner");
   assert.equal(saved2.deepseekModel, "deepseek-reasoner");
-  assert.equal(saved2.deepseekApiKey, "sk-test-1234567890");
+  assert.equal(saved2.deepseekApiKey, "sk-test");
 
   const cleared = await store2.clear("deepseek_api_key");
   assert.equal(cleared.deepseekApiKey, undefined);
@@ -35,6 +35,17 @@ test("ConfigStore 拒绝未知键与非法 provider", async () => {
   const store = new ConfigStore(await tempConfigFile());
   await assert.rejects(() => store.set("no_such_key", "x"), /未知配置项/);
   await assert.rejects(() => store.set("provider", "gpt"), /provider 只能是/);
+});
+
+test("SearXNG配置持久化且拒绝非HTTP端点，不覆盖原有配置", async () => {
+  const store = new ConfigStore(await tempConfigFile());
+  await store.set("deepseek_api_key", "test-existing-key");
+  await store.set("searxng_url", "http://127.0.0.1:18888");
+  const config = await store.set("searxng_engines", "yandex,yahoo,360search");
+  assert.equal(config.searxngUrl, "http://127.0.0.1:18888");
+  assert.equal((await store.load()).deepseekApiKey, "test-existing-key");
+  await assert.rejects(() => store.set("searxng_url", "file:///tmp/service"), /HTTP/);
+  await assert.rejects(() => store.set("searxng_engines", "yahoo&format=html"), /不合法/);
 });
 
 test("taste_preferences 别名与持久化往返", async () => {

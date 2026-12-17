@@ -1,9 +1,9 @@
 import { scenicVisitKey } from "./scenic-area.ts";
-export const QUALITY_SCORING_VERSION = "opportunity-v14" as const;
+export const QUALITY_SCORING_VERSION = "opportunity-v16" as const;
 import type { Itinerary, ItineraryItem } from "./itinerary-schema.ts";
 import type { QualityIssue, ItineraryQualityStatus, QualityIssueLevel } from "./itinerary-validator.ts";
 
-const PENDING_CODES = new Set(["unverified-place-evidence", "unverified-route", "unverified-closure", "closure-exception-check", "missing-location", "missing-coordinates", "unverified-coordinates", "missing-source", "missing-confidence", "missing-opening-hours", "reservation-required"]);
+const PENDING_CODES = new Set(["unverified-place-evidence", "unverified-route", "unverified-closure", "closure-exception-check", "missing-location", "missing-coordinates", "unverified-coordinates", "missing-source", "missing-confidence", "missing-opening-hours", "opening-window-unconfirmed", "reservation-required"]);
 const LEG_CODES = new Set(["transfer-too-tight", "missing-route-leg", "route-duration-too-short", "unverified-route", "spatial-gap"]);
 export function classifyIssue(value: QualityIssue): QualityIssue {
   return { ...value, kind: value.kind ?? (PENDING_CODES.has(value.code) ? "pending" : value.level === "P2" ? "advice" : "error") };

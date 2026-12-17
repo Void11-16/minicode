@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.mjs text eol=lf
 *.ts text eol=lf
+
+# Preserve captured source bytes for the recorded SHA-256.
+test/fixtures/xiamen-opening-20261120.html -text -whitespace

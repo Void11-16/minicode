@@ -129,7 +129,7 @@ export function executeToolCatalog(
 
 export function toolLoadingGuide(registry: ToolRegistry, session: Session): string | undefined {
   const inactiveCount = registry.list().filter(
-    (tool) => !isAlwaysActiveTool(tool, session) && !session.activeTools.includes(tool.name),
+    (tool) => !tool.hidden && !isAlwaysActiveTool(tool, session) && !session.activeTools.includes(tool.name),
   ).length;
   if (inactiveCount === 0) return undefined;
   const active = [...activeToolNames(registry, session)];
@@ -150,7 +150,7 @@ function findTools(
   const category = validCategory(args.category);
   const limit = clamp(Math.floor(typeof args.limit === "number" ? args.limit : 10), 1, 20);
   const terms = query.toLowerCase().split(/\s+/).filter((term) => term !== "");
-  const matches = registry.list()
+  const matches = registry.list().filter((tool) => !tool.hidden)
     .filter((tool) => category === undefined || tool.category === category)
     .map((tool) => ({ tool, score: toolScore(tool, terms, session.activeTools.includes(tool.name)) }))
     .filter((entry) => query === "" || entry.score > 0)
@@ -161,7 +161,7 @@ function findTools(
   }
 
   const visible = matches.slice(0, limit);
-  const categories = [...new Set(registry.list().flatMap((tool) => tool.category === undefined ? [] : [tool.category]))];
+  const categories = [...new Set(registry.list().filter((tool) => !tool.hidden).flatMap((tool) => tool.category === undefined ? [] : [tool.category]))];
   return [
     `工具目录（显示 ${visible.length}/${matches.length}，共 ${registry.size} 个）：`,
     ...visible.map(({ tool }) => {
@@ -187,7 +187,7 @@ function activateTools(
     return category === undefined ? [] : [category];
   }));
   const candidates = registry.list().filter((tool) =>
-    !isAlwaysActiveTool(tool, session) && (
+    !tool.hidden && !isAlwaysActiveTool(tool, session) && (
       requestedNames.includes(tool.name) ||
       (tool.category !== undefined && requestedCategories.has(tool.category))
     )
@@ -226,7 +226,7 @@ function deactivateTools(
     return category === undefined ? [] : [category];
   }));
   const removable = registry.list()
-    .filter((tool) => !isAlwaysActiveTool(tool, session))
+    .filter((tool) => !tool.hidden && !isAlwaysActiveTool(tool, session))
     .filter((tool) => names.has(tool.name) || (tool.category !== undefined && categories.has(tool.category)))
     .map((tool) => tool.name);
   if (removable.length === 0) return "没有可卸载的匹配工具。";
@@ -240,7 +240,7 @@ function activeOptionalToolNames(registry: ToolRegistry, session: Session): Set<
   const names = new Set<string>();
   for (const name of session.activeTools) {
     const tool = registry.get(name);
-    if (tool === undefined || isAlwaysActiveTool(tool, session) || names.has(name)) continue;
+    if (tool === undefined || tool.hidden || isAlwaysActiveTool(tool, session) || names.has(name)) continue;
     names.add(name);
     if (names.size >= MAX_ACTIVE_TOOLS) break;
   }

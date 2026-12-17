@@ -185,15 +185,15 @@ export class AgentRuntime {
       taskBudget ??= this.options.createBudget?.(agent.session) ?? createExecutionBudget(agent.session);
       const resolvedLimit = Math.min(taskBudget.maxRounds, await this.resolveRoundLimit(agent.session, input));
       let limit = resolvedLimit;
-      let previousFingerprint: string | undefined;
+      let previousProgress: ToolBudgetAssessment["progress"];
       const reply = await agent.run(input, {
         // 通用 agent 场景（读文件→改代码→跑测试→修）需要更多轮次；上限保护仍在
         maxToolRounds: () => limit,
         cumulativeBudget: taskBudget,
         onRequestContext: (metrics) => this.options.onRequestContext?.(sessionId, metrics),
         maxPromptTokens: this.options.maxPromptTokens,
-        compactContext: async (tokens) => {
-          const compact = await this.epoch.maybeCompact(agent.session, tokens);
+        compactContext: async (tokens, session = agent.session) => {
+          const compact = await this.epoch.maybeCompact(session, tokens);
           if (compact !== null) this.options.onCompact?.(sessionId, compact);
         },
         onBudgetExhausted: async (current) => {
@@ -207,9 +207,10 @@ export class AgentRuntime {
             currentLimit: current,
             ceiling: taskBudget!.maxRounds,
             extensionStep,
-            previousFingerprint,
+            previousProgress,
           });
-          previousFingerprint = assessment.fingerprint;
+          if (!assessment.repair.canImprove && previousProgress) return { continue: false, guidance: assessment.repair.summary };
+          if (assessment.progress) previousProgress = assessment.progress;
           const decision = this.options.onToolBudgetExhausted === undefined
             ? { continue: false }
             : await this.options.onToolBudgetExhausted(sessionId, assessment);

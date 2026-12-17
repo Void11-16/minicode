@@ -79,6 +79,13 @@ test("末日可只退房和到站，沿用上晚酒店且不增加住宿费或�
   await assert.rejects(f.save.execute({ title, schedule: { date: next, start: "14:00", visits: [], return_station: station } }, { ...f.ctx, brief }), /结束上限14:30/);
   await f.save.execute({ title, repair_routes: [next] }, { ...f.ctx, brief });
   assert.equal((await f.load()).days.at(-1)?.available_end, "14:30");
+  const returnBrief = { ...brief!, requirements: { day_requirements: [{ day: 2, end_place: station, end: "14:30" }] } };
+  await f.save.execute({ title, schedule: { date: next, start: "12:00", visits: [] } }, { ...f.ctx, brief: returnBrief });
+  assert.equal((await f.load()).days.at(-1)?.items.at(-1)?.to, station);
+  await assert.rejects(f.save.execute({ title, schedule: { date: next, start: "14:00", visits: [] } }, { ...f.ctx, brief: returnBrief }), /结束上限14:30/);
+  await assert.rejects(f.save.execute({ title, schedule: { date: next, start: "12:00", visits: [], return_station: "杭州西站" } }, { ...f.ctx, brief: returnBrief }), /当天需要在「杭州东站」结束/);
+  await f.save.execute({ title, repair_routes: [next] }, { ...f.ctx, brief: returnBrief });
+  assert.equal((await f.load()).constraints?.requirements?.day_requirements?.[0]?.end, "14:30");
 });
 
 test("较晚选定固定酒店后，Agent可补已耗尽模型重试的住宿日", async (t) => {

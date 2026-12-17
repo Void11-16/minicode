@@ -1,4 +1,4 @@
-import { declaredOpeningAlias, openingCampusLabel } from "./opening-place.ts";
+import { declaredOpeningAlias, openingCampusLabel, openingVenueLabel } from "./opening-place.ts";
 
 /** 有界读取公开页面；达到上限后取消流，调用方不保留整页作为模型上下文。 */
 export async function readOpeningPage(response: Response, maxBytes = 512_000): Promise<string> {
@@ -60,7 +60,8 @@ export function openingPageLines(html: string): string[] {
 /** 按时间事实选择附近正文，导航关键词和它在文档中的先后位置不再决定入选。 */
 export function openingPageSnippet(html: string, maxChars = 4000, place?: { name: string; city: string }): string | undefined {
   const lines = openingPageLines(html);
-  const unrelated = (line: string) => /通行时间|交通路线|车程|地铁|公交|驾车|步行|预订|热线|服务时间/.test(line)
+  const unrelated = (line: string) => /通行时间|交通路线|车程|地铁|公交|驾车|步行|预订|热线/.test(line)
+    && !/(?:开放|营业|参观|游览|开馆|开园)(?:时间|时段)/.test(line)
     || (/门票|票价|优惠|折扣|新闻列表|相关新闻/.test(line) && !/\d{1,2}[:：][0-5]\d/.test(line));
   const score = (line: string): number => {
     if (unrelated(line)) return 0;
@@ -72,24 +73,28 @@ export function openingPageSnippet(html: string, maxChars = 4000, place?: { name
     return 0;
   };
   const selected = new Set<number>(); let size = 0;
-  // 馆区标题和别名声明决定后续行的主语，即使它们与时段之间隔了多行。
-  if (place) for (const [index, line] of lines.entries()) {
-    if (size + line.length + 1 > maxChars / 4) continue;
-    if (openingCampusLabel(line, place.name, place.city) || declaredOpeningAlias(line, place.name, place.city)) {
-      selected.add(index); size += line.length + 1;
+  // 每个时间锚点携带当时的场馆、适用期和表头；预算不足就整体跳过，不能只留下数字。
+  let venue: number | undefined, period: number | undefined, heading: number | undefined, alias: number | undefined;
+  const contexts: number[][] = [];
+  for (const [index, line] of lines.entries()) {
+    if (openingVenueLabel(line) || place && openingCampusLabel(line, place.name, place.city)) {
+      venue = index; period = undefined;
     }
+    if (place && declaredOpeningAlias(line, place.name, place.city)) alias = index;
+    if (/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?\s*(?:至|到|[-—~])|^(?:每年|旺季|淡季|夏季|冬季|暑期|\d{4}[-年])/.test(line)
+      && !/发布时间|发布日期|更新时间/.test(line)) period = index;
+    if (/(?:开放|参观|营业|开闭馆)(?:时间|时段)\s*[:：]?\s*$/.test(line)) heading = index;
+    contexts.push([venue, period, heading, alias].filter((at): at is number => at !== undefined));
   }
   const anchors = lines.map((line, index) => ({ index, score: score(line) })).filter((v) => v.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
   for (const { index } of anchors) {
-    for (const at of [index, index - 1, index - 2]) {
-      if (at < 0 || selected.has(at)) continue;
-      // 同行的新闻列表不能被闭馆规则一并带出；单行过大时保留事实附近片段。
-      const line = lines[at]!.split(/新闻列表|相关新闻|更多资讯/)[0]!.trim();
-      if (unrelated(line)) continue;
-      if (at !== index && score(line) === 0 && !/^(?:每年|旺季|淡季|夏季|冬季|每周|周|星期)|开放时间|闭馆规则|关于.{0,30}(?:开放|闭馆)/.test(line)) continue;
-      if (!line || size + line.length + 1 > maxChars) continue;
-      selected.add(at); size += line.length + 1;
-    }
+    const nearby = [index - 1, index - 2].filter((at) => at >= 0 && score(lines[at]!) === 0
+      && /^(?:每年|旺季|淡季|夏季|冬季|每周|周|星期)|(?:时间|时段|安排|说明|须知|指南)\s*[:：]?\s*$|闭馆规则|关于.{0,30}(?:开放|闭馆)/.test(lines[at]!));
+    const group = [...new Set([...contexts[index]!, ...nearby, index])].filter((at) => !selected.has(at));
+    const cost = group.reduce((total, at) => total + lines[at]!.length + 1, 0);
+    if (size + cost > maxChars) continue;
+    for (const at of group) selected.add(at);
+    size += cost;
   }
   const result = [...selected].sort((a, b) => a - b).map((index) => lines[index]!.split(/新闻列表|相关新闻|更多资讯/)[0]!.trim()).join("\n");
   return anchors.some(({ index }) => selected.has(index)) ? result : undefined;

@@ -193,6 +193,42 @@ test("生产粗排检查禁去和上限，只有第二天落盘时仍使用第�
   assert.equal(partial.planning_layers?.days[1]?.schedule, "draft");
 });
 
+test("Web 对话式单日改需求后，排程和 strict 使用新标准，其他日期保留", async (t) => {
+  const f = await fixture(t);
+  await f.seed();
+  const briefTool = f.registry.get("save_travel_brief")!;
+  const savedRequirements = { max_visits_per_day: 2, day_requirements: [{ day: 1, max_visits_per_day: 1 }] };
+  await briefTool.execute({ title: f.title, destination: "杭州", startDate: dates[0], endDate: dates[2],
+    requireAccommodation: false, returnLastDay: false, mustVisit: [names[0]], requirements: savedRequirements });
+  await f.save.execute({ title: f.title, outline, days: dates.map((_, i) => day(i)) }, f.ctx);
+  const before = await f.load(), brief = await loadBriefForTitle(f.root, f.title);
+  const session = new Session(); session.setTravelMode(true);
+  session.setTravelState(updateTravelStateFromSnapshot(updateTravelStateFromBrief(undefined, { ...brief }), { file: f.file, itinerary: before, report: validateItinerary(before) }));
+  let requests = 0;
+  const provider: ChatProvider = { name: "day-requirements-edit", chat: async () => "", chatWithTools: async (history, definitions) => {
+    if (++requests === 1) {
+      assert.ok(definitions.some((tool) => tool.name === "save_travel_brief"));
+      return call("save_travel_brief", { title: f.title, destination: "杭州", requirements: { day_requirements: [{ day: 2, end: "15:00" }] } });
+    }
+    assert.ok(history.some((message) => /当日验收要求.*15:00/.test(message.content)));
+    return call("save_itinerary", { title: f.title, schedule: { date: dates[1], visits: [{ name: names[1], duration_min: 120 }] } });
+  } };
+  const reply = await new ChatAgent(session, provider, f.registry, f.root).run("第二天最晚15:00结束", { maxToolRounds: 5 });
+  assert.match(reply, /2026-11-11/);
+  assert.equal(requests, 2);
+  const after = await f.load();
+  assert.deepEqual(after.constraints?.requirements?.day_requirements, [...savedRequirements.day_requirements, { day: 2, end: "15:00" }]);
+  assert.deepEqual(after.constraints?.must_visit, [names[0]]);
+  assert.deepEqual(after.days[0], before.days[0]);
+  assert.deepEqual(after.days[2], before.days[2]);
+  assert.equal(validateItinerary(after).daily?.[1]?.strict_pass, true);
+  assert.ok(!validateItinerary(after).issues.some((issue) => issue.day === 2 && issue.code === "incomplete-day-end"));
+  const attempt = await readFile(f.file, "utf8");
+  await assert.rejects(() => f.save.execute({ title: f.title, schedule: { date: dates[1], start: "14:00",
+    visits: [{ name: names[1], duration_min: 120 }] } }, f.ctx), /结束上限15:00/);
+  assert.equal(await readFile(f.file, "utf8"), attempt);
+});
+
 test("高层无法推进时仍交付全部基础安排，各层独立耗尽而不伪造已核验/已细排", async (t) => {
   const f = await fixture(t); await f.seed(); await f.save.execute({ title: f.title, constraints: f.constraints, outline }, f.ctx);
   const plan = await f.load(), session = new Session(); session.setTravelMode(true);

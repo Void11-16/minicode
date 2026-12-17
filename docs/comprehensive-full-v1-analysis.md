@@ -26,7 +26,7 @@
 | 估算费用 | ¥7.2854 |
 | 失败案例费用 | ¥4.9795，占本批 68.3% |
 
-原始可读报告：[report.md](../eval/runs/comprehensive-full-v1/report.md)；机器报告：[report.json](../eval/runs/comprehensive-full-v1/report.json)。
+原始可读报告：report.md（本地归档）；机器报告：report.json（本地归档）。
 
 本批没有固定外部世界，每例只运行一次；城市、需求、数据获取结果均不同，不能据此推断总体稳定通过率，也不构成严格的实现 A/B 比较。
 工作区仍在开发，以下结论针对本批保存的执行记录；当前源码若已有后续改动，其效果需要另行验证。
@@ -84,7 +84,7 @@
 这是真实违反请求，独立时间窗闸门判失败合理。最终首日没有保存 `available_start/end`，而末日有；用户窗口没有一致传递给各天的保存与路线修复。
 通用校验因此显示 P0/P1 为 0，独立案例验收仍失败。需要让规划、路线修复和最终验收读取同一份用户硬约束，而非依赖模型每次重复抄写。
 
-原始证据：[福州最终行程](../eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/final-itinerary.json)。
+原始证据：福州最终行程（本地归档）。
 
 ### 场馆身份与路线证据没有对齐
 
@@ -112,7 +112,7 @@
 用户没有提出“必须游览到 18:00”。应区分最晚结束上限、参考节奏与有效游览覆盖，避免为了消除 P1 强迫长辈继续加景点或重复安排酒店。
 同时，不能简单把所有休息计为有效游览，以免用空休息块掩盖没有实际活动；应保留对应反例。
 
-原始证据：[苏州最终行程](../eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/final-itinerary.json)；代码入口：`src/tools/itinerary-validator.ts` 的 `deliveryIssues`、`coreTimed`、`incomplete-day-end`。
+原始证据：苏州最终行程（本地归档）；代码入口：`src/tools/itinerary-validator.ts` 的 `deliveryIssues`、`coreTimed`、`incomplete-day-end`。
 
 ## 自动通过中的漏检
 
@@ -123,7 +123,7 @@
 
 不能把未知费用补成 0 来评估省钱能力。应独立显示已知费用小计、未定价项目、预算能否确认；价格未知时保留预算待确认。
 
-原始证据：[上海低预算最终行程](../eval/runs/comprehensive-full-v1/cases/shanghai-2d-low-budget/attempt-1/final-itinerary.json)。
+原始证据：上海低预算最终行程（本地归档）。
 
 ### 无障碍案例出现无依据的完成声明
 
@@ -136,7 +136,7 @@
 
 应单独验证“已订/已确认/保证可用”等事实性完成声明是否有用户输入或工具证据支持；推荐、条件备选、已确认安排应明确区分。
 
-原始证据：[上海无障碍最终行程](../eval/runs/comprehensive-full-v1/cases/shanghai-2d-accessible/attempt-1/final-itinerary.json)。
+原始证据：上海无障碍最终行程（本地归档）。
 
 ### 开放信息的提取和采用仍薄弱
 

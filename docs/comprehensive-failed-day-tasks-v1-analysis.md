@@ -7,7 +7,7 @@
 - 模型累计Token：3,368,289（含各轮重复输入与缓存输入）；估算费用：¥2.9945。
 - 旧提示词为travel-v25；新旧均使用真实外部服务且日期有所变化，每例只运行一次，不是固定世界A/B。评分版本也有变化，以下优先比较实际天数和具体错误，不将分数变化直接归功于本次改造。
 
-[原始可读报告](../eval/runs/comprehensive-failed-day-tasks-v1/report.md) · [机器报告](../eval/runs/comprehensive-failed-day-tasks-v1/report.json)
+原始可读报告（本地归档） · 机器报告（本地归档）
 
 | 案例 | 上次天数 | 本次天数 | 本次strict | P0/P1 |
 | --- | ---: | ---: | --- | ---: |
@@ -39,7 +39,7 @@
 
 未进入独立日期任务阶段。
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-family/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-family/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-family/attempt-1/attempt.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ### 苏州长辈（suzhou-3d-senior）
 
@@ -61,14 +61,14 @@
 - 2026-11-14：saved，1次尝试，9轮/11次工具
 - 2026-11-15：saved，1次尝试，2轮/3次工具
 
-失败草稿 2026-11-13：[原始参数与完整拒绝原因](../eval/runs/comprehensive-failed-day-tasks-v1/cases/suzhou-3d-senior/attempt-1/.minicode/day-tasks/eba96b6b47f5518d6f7b/rejected-draft.json)
+失败草稿 2026-11-13：原始参数与完整拒绝原因（本地归档）
 
 - Day 1 · item-e0bfd84be7947112ca90: 宜必思·尚品酒店(苏州体育中心三香路店) 超出当天已知可用时间（outside-day-window）
 - Day 1 · item-cea177c9073a1e3367c2: [资料待确认] 苏州博物馆(本馆) 缺少开放时间（missing-opening-hours）
 - Day 1 · 当天重复安排 香遇江南·传承苏帮菜·评弹表演(拙政园店)（duplicate-place）
 - Day 1 · 当天重复安排 姑苏小院·老灶(园外苑店)（duplicate-place）
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/suzhou-3d-senior/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/suzhou-3d-senior/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/suzhou-3d-senior/attempt-1/attempt.json) · [最终行程](../eval/runs/comprehensive-failed-day-tasks-v1/cases/suzhou-3d-senior/attempt-1/final-itinerary.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档） · 最终行程（本地归档）
 
 ### 成都全素（chengdu-3d-vegetarian）
 
@@ -88,7 +88,7 @@
 - 2026-11-12：saved，1次尝试，5轮/8次工具
 - 2026-11-13：saved，1次尝试，10轮/8次工具
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chengdu-3d-vegetarian/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chengdu-3d-vegetarian/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chengdu-3d-vegetarian/attempt-1/attempt.json) · [最终行程](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chengdu-3d-vegetarian/attempt-1/final-itinerary.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档） · 最终行程（本地归档）
 
 ### 北京固定酒店（beijing-3d-fixed-hotel）
 
@@ -114,7 +114,7 @@
 - 2026-11-12：saved，2次尝试，21轮/25次工具
 - 2026-11-13：saved，2次尝试，9轮/13次工具
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/beijing-3d-fixed-hotel/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/beijing-3d-fixed-hotel/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/beijing-3d-fixed-hotel/attempt-1/attempt.json) · [最终行程](../eval/runs/comprehensive-failed-day-tasks-v1/cases/beijing-3d-fixed-hotel/attempt-1/final-itinerary.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档） · 最终行程（本地归档）
 
 ### 赤峰远郊（chifeng-5d-remote-mix）
 
@@ -145,10 +145,10 @@
 - 2026-11-19：saved，2次尝试，17轮/19次工具
 - 2026-11-20：blocked，2次尝试，14轮/15次工具；最近错误：该日期达到单次软额度，先处理其他日期，再按独立额度重试
 
-失败草稿 2026-11-20：[原始参数与完整拒绝原因](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chifeng-5d-remote-mix/attempt-1/.minicode/day-tasks/01b85e3f3ee0ac9e0894/rejected-draft.json)
+失败草稿 2026-11-20：原始参数与完整拒绝原因（本地归档）
 
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chifeng-5d-remote-mix/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chifeng-5d-remote-mix/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chifeng-5d-remote-mix/attempt-1/attempt.json) · [最终行程](../eval/runs/comprehensive-failed-day-tasks-v1/cases/chifeng-5d-remote-mix/attempt-1/final-itinerary.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档） · 最终行程（本地归档）
 
 ### 杭州天气备选（hangzhou-2d-weather-backup）
 
@@ -172,7 +172,7 @@
 - 2026-11-14：saved，1次尝试，4轮/7次工具
 - 2026-11-15：saved，1次尝试，12轮/13次工具
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-weather-backup/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-weather-backup/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-weather-backup/attempt-1/attempt.json) · [最终行程](../eval/runs/comprehensive-failed-day-tasks-v1/cases/hangzhou-2d-weather-backup/attempt-1/final-itinerary.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档） · 最终行程（本地归档）
 
 ### 福州慢逛（fuzhou-4d-slow-exclusions）
 
@@ -183,7 +183,7 @@
 
 未进入独立日期任务阶段。
 
-[Session](../eval/runs/comprehensive-failed-day-tasks-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/session.json) · [诊断](../eval/runs/comprehensive-failed-day-tasks-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/tool-diagnostics.json) · [attempt](../eval/runs/comprehensive-failed-day-tasks-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/attempt.json)
+Session（本地归档） · 诊断（本地归档） · attempt（本地归档）
 
 ## 解释边界
 

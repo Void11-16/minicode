@@ -9,14 +9,28 @@ export interface TravelTimeWindow {
   readonly end: string;
 }
 
+export interface TravelDayRequirement {
+  readonly day: number;
+  readonly start?: string;
+  readonly end?: string;
+  readonly max_visits_per_day?: number;
+  readonly allow_early_finish?: boolean;
+  readonly end_place?: string;
+  readonly visit_durations?: readonly { readonly name: string; readonly min_minutes: number }[];
+  /** 按实际开始时间检查顺序，不能只调整数组或备注。 */
+  readonly visit_order?: readonly string[];
+}
+
 /** 只声明用户已明确提出、可以从最终产物验证的事实；软偏好另走人工复核。 */
 export interface TravelRequirements {
   readonly dates?: readonly string[];
   readonly forbidden_visits?: readonly string[];
   readonly max_visits_per_day?: number;
   readonly daily_window?: TravelTimeWindow;
+  readonly allow_early_finish?: boolean;
   /** day 使用从 1 开始的实际行程顺序。 */
   readonly day_windows?: readonly (TravelTimeWindow & { readonly day: number })[];
+  readonly day_requirements?: readonly TravelDayRequirement[];
   readonly travelers?: number;
   readonly room_count?: number;
   readonly fixed_stay?: boolean;
@@ -29,8 +43,14 @@ export interface TravelRequirementCheck {
   readonly day?: number;
 }
 
+export function mergeDayRequirement(previous: TravelDayRequirement | undefined, patch: TravelDayRequirement): TravelDayRequirement {
+  const durations = new Map(previous?.visit_durations?.map(entry => [entry.name, entry]));
+  for (const entry of patch.visit_durations ?? []) durations.set(entry.name, entry);
+  return { ...previous, ...patch, ...(durations.size ? { visit_durations: [...durations.values()] } : {}) };
+}
+
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const FIELDS = new Set(["dates", "forbidden_visits", "max_visits_per_day", "daily_window", "day_windows", "travelers", "room_count", "fixed_stay"]);
+const FIELDS = new Set(["dates", "forbidden_visits", "max_visits_per_day", "daily_window", "allow_early_finish", "day_windows", "day_requirements", "travelers", "room_count", "fixed_stay"]);
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -39,6 +59,27 @@ function object(value: unknown): value is Record<string, unknown> {
 export function validTravelDate(date: unknown): date is string {
   return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
     && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+}
+
+export function plannedDayNumber(plan: Itinerary, date: string | undefined, index: number): number {
+  const start = plan.constraints?.start_date ?? plan.constraints?.requirements?.dates?.[0];
+  if (validTravelDate(start) && validTravelDate(date)) return (Date.parse(date) - Date.parse(start)) / 86_400_000 + 1;
+  const slot = date === undefined ? undefined : plan.outline?.findIndex((day) => day.date === date);
+  return slot === undefined || slot < 0 ? index + 1 : slot + 1;
+}
+
+export function requirementsForDay(requirements: TravelRequirements | undefined, day: number): Omit<TravelDayRequirement, "day"> {
+  const specific = requirements?.day_requirements?.find((entry) => entry.day === day);
+  const window = requirements?.day_windows?.find((entry) => entry.day === day) ?? requirements?.daily_window;
+  return {
+    start: specific?.start ?? window?.start,
+    end: specific?.end ?? window?.end,
+    max_visits_per_day: specific?.max_visits_per_day ?? requirements?.max_visits_per_day,
+    allow_early_finish: specific?.allow_early_finish ?? requirements?.allow_early_finish,
+    end_place: specific?.end_place,
+    visit_durations: specific?.visit_durations,
+    visit_order: specific?.visit_order,
+  };
 }
 
 export function parseRequirements(raw: unknown, days: number | undefined, label: string): TravelRequirements {
@@ -51,6 +92,7 @@ export function parseRequirements(raw: unknown, days: number | undefined, label:
     if (value !== undefined && (typeof value !== "number" || !Number.isInteger(value) || value < 1)) fail(`${field} 需要正整数`);
   }
   if (record.fixed_stay !== undefined && typeof record.fixed_stay !== "boolean") fail("fixed_stay 需要布尔值");
+  if (record.allow_early_finish !== undefined && typeof record.allow_early_finish !== "boolean") fail("allow_early_finish 需要布尔值");
   if (record.forbidden_visits !== undefined && (!Array.isArray(record.forbidden_visits) || record.forbidden_visits.length === 0 || record.forbidden_visits.some((name) => typeof name !== "string" || !name.trim()))) fail("forbidden_visits 需要非空名称数组");
   if (record.dates !== undefined) {
     if (!Array.isArray(record.dates) || record.dates.length < 1 || record.dates.length > 90 || (days !== undefined && record.dates.length !== days) || record.dates.some((date) => !validTravelDate(date))) fail("dates 需要与 days 一致的有效日期数组");
@@ -62,16 +104,41 @@ export function parseRequirements(raw: unknown, days: number | undefined, label:
     for (const key of Object.keys(value as object)) if (!["start", "end", ...(hasDay ? ["day"] : [])].includes(key)) fail(`${field} 未知字段 ${key}`);
   };
   if (record.daily_window !== undefined) window(record.daily_window, "daily_window");
-  if (record.day_windows !== undefined) {
-    if (!Array.isArray(record.day_windows) || record.day_windows.length === 0) fail("day_windows 需要非空数组");
-    const windows = record.day_windows as unknown[];
+  for (const field of ["day_windows", "day_requirements"] as const) {
+    const entries = record[field];
+    if (entries === undefined) continue;
+    if (!Array.isArray(entries) || entries.length === 0) fail(`${field} 需要非空数组`);
     const seen = new Set<number>();
-    for (const value of windows) {
-      window(value, "day_windows", true);
-      const day = (value as Record<string, unknown>).day;
-      if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > (days ?? (record.dates as string[] | undefined)?.length ?? 90) || seen.has(day)) fail("day_windows.day 需要不重复的有效日序");
+    for (const value of entries as unknown[]) {
+      if (!object(value)) return fail(`${field} 需要对象`);
+      const { day, start, end, max_visits_per_day: limit, allow_early_finish: early, end_place: endPlace, visit_durations: durations, visit_order: order } = value;
+      if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > (days ?? (record.dates as string[] | undefined)?.length ?? 90) || seen.has(day)) fail(`${field}.day 需要不重复的有效日序`);
       seen.add(day as number);
+      if (field === "day_windows") {
+        window(value, field, true);
+        continue;
+      }
+      if (Object.keys(value).some((key) => !["day", "start", "end", "max_visits_per_day", "allow_early_finish", "end_place", "visit_durations", "visit_order"].includes(key))) fail(`${field} 包含未知字段`);
+      if ([start, end, limit, early, endPlace, durations, order].every((entry) => entry === undefined)) fail(`${field} 至少指定一项当天要求`);
+      if ([start, end].some((time) => time !== undefined && (typeof time !== "string" || !TIME.test(time)))) fail(`${field} 时间需要 HH:mm`);
+      if (limit !== undefined && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1)) fail(`${field}.max_visits_per_day 需要正整数`);
+      if (early !== undefined && typeof early !== "boolean") fail(`${field}.allow_early_finish 需要布尔值`);
+      if (endPlace !== undefined && (typeof endPlace !== "string" || !endPlace.trim())) fail(`${field}.end_place 需要非空地点名称`);
+      if (durations !== undefined) {
+        if (!Array.isArray(durations) || !durations.length || durations.length > 30) fail(`${field}.visit_durations 需要非空数组`);
+        const names = new Set<string>();
+        for (const entry of durations as unknown[]) {
+          if (!object(entry) || Object.keys(entry).some(key => !["name", "min_minutes"].includes(key)) || typeof entry.name !== "string" || !entry.name.trim()
+            || names.has(entry.name) || !Number.isInteger(entry.min_minutes) || Number(entry.min_minutes) < 1 || Number(entry.min_minutes) > 1440) fail(`${field}.visit_durations 需要不重复的名称和1—1440整数分钟`);
+          names.add((entry as { name: string }).name);
+        }
+      }
+      if (order !== undefined && (!Array.isArray(order) || order.length < 2 || order.length > 30 || order.some(name => typeof name !== "string" || !name.trim()) || new Set(order).size !== order.length)) fail(`${field}.visit_order 需要至少两个不重复的景点名称`);
     }
+  }
+  for (const { day } of (record.day_requirements ?? []) as TravelDayRequirement[]) {
+    const { start, end } = requirementsForDay(record as TravelRequirements, day);
+    if (start !== undefined && end !== undefined && start >= end) fail(`第 ${day} 天有效活动时间需要 start < end`);
   }
   // 完整验证后保留 JSON 值；调用方不能通过拼写错误悄悄丢失一条闸门。
   return structuredClone(record) as TravelRequirements;
@@ -79,8 +146,6 @@ export function parseRequirements(raw: unknown, days: number | undefined, label:
 
 /** 不相信模型保存的限制字段：直接对日期、条目、人数与房数逐项核对。 */
 export function checkRequirements(itinerary: Itinerary, requirements: TravelRequirements, options: {
-  /** 生产草稿可能从中间日期开始；正式评测仍按完整产物日序。 */
-  readonly plannedDay?: (date: string | undefined, index: number) => number;
   readonly partial?: boolean;
 } = {}): TravelRequirementCheck[] {
   const checks: TravelRequirementCheck[] = [];
@@ -95,26 +160,66 @@ export function checkRequirements(itinerary: Itinerary, requirements: TravelRequ
       for (const day of hits) add("forbidden-visit", false, `禁去景点「${forbidden}」仍出现在游览安排中`, day);
     } else add("forbidden-visit", hits.length === 0, `禁去景点「${forbidden}」${hits.length ? "仍出现在游览安排中" : "未被安排"}`);
   }
+  const seenDays = new Set<number>();
   for (const [index, day] of itinerary.days.entries()) {
-    const dayNumber = options.plannedDay?.(day.date, index) ?? index + 1;
-    if (requirements.max_visits_per_day !== undefined) {
+    const expectedIndex = day.date === undefined ? -1 : requirements.dates?.indexOf(day.date) ?? -1;
+    const dayNumber = options.partial ? plannedDayNumber(itinerary, day.date, index) : expectedIndex < 0 ? index + 1 : expectedIndex + 1;
+    seenDays.add(dayNumber);
+    const { start: earliest, end: latest, max_visits_per_day: visitLimit, end_place: endPlace, visit_durations: durations, visit_order: order } = requirementsForDay(requirements, dayNumber);
+    if (visitLimit !== undefined) {
       const count = mainVisitCount(day.items.filter((item) => item.type === "visit").map((item) => ({ ...item, area_group: item.evidence_verified ? item.area_group : undefined })));
-      add("daily-visit-limit", count <= requirements.max_visits_per_day, `第 ${dayNumber} 天游览 ${count} 个主景点，上限 ${requirements.max_visits_per_day}`, index + 1);
+      add("daily-visit-limit", count <= visitLimit, `第 ${dayNumber} 天游览 ${count} 个主景点，上限 ${visitLimit}`, index + 1);
     }
-    const windows = [requirements.daily_window, requirements.day_windows?.find((value) => value.day === dayNumber)].filter((value): value is TravelTimeWindow => value !== undefined);
-    for (const allowed of windows) {
+    if (earliest !== undefined || latest !== undefined) {
       // meal 是并列餐厅候选，不是每家都要执行的活动；实际用餐由休整时间块表示。
       const scheduled = day.items.filter((item) => !["note", "accommodation", "meal"].includes(item.type));
+      const timedTransport = scheduled.filter((item) => item.type === "transport" && item.time && (itemEndMinutes(item) ?? 0) > timeToMinutes(item.time));
+      const isTravelAnchor = (item: (typeof scheduled)[number]): boolean => item.type === "rest" && itemEndMinutes(item) === undefined
+        && timedTransport.some((leg) => leg.from === item.name && leg.time === item.time || leg.to === item.name && item.time !== undefined && itemEndMinutes(leg) === timeToMinutes(item.time));
       const invalid = scheduled.filter((item) => {
         if (!item.time || !TIME.test(item.time) || (item.end_time !== undefined && !TIME.test(item.end_time))) return true;
-        const end = itemEndMinutes(item), start = timeToMinutes(item.time);
-        return end === undefined || end <= start || start < timeToMinutes(allowed.start) || end > timeToMinutes(allowed.end);
+        const start = timeToMinutes(item.time), end = itemEndMinutes(item);
+        if (latest !== undefined && (end ?? start) > timeToMinutes(latest) || earliest !== undefined && start < timeToMinutes(earliest)) return true;
+        return (end === undefined || end <= start) && !isTravelAnchor(item);
       });
-      add("activity-window", scheduled.length > 0 && invalid.length === 0, `第 ${dayNumber} 天活动限 ${allowed.start}—${allowed.end}${invalid.length ? `；越界或缺少有效起止时间：${invalid.map((item) => item.name).join("、")}` : scheduled.length ? "；符合" : "；没有可验证活动"}`, index + 1);
+      const label = earliest !== undefined && latest !== undefined ? `活动限 ${earliest}—${latest}` : earliest !== undefined ? `活动不得早于 ${earliest}` : `活动最晚 ${latest} 结束`;
+      add("activity-window", scheduled.length > 0 && invalid.length === 0, `第 ${dayNumber} 天${label}${invalid.length ? `；越界或缺少有效起止时间：${invalid.map((item) => item.name).join("、")}` : scheduled.length ? "；符合" : "；没有可验证活动"}`, index + 1);
+    }
+    if (endPlace !== undefined) {
+      const last = day.items.flatMap((item) => {
+        const end = itemEndMinutes(item);
+        if (end === undefined || item.time === undefined) return [];
+        if (item.type === "transport" && item.from && item.to && item.from !== item.to && end > timeToMinutes(item.time)) return [{ name: item.to, end }];
+        if (item.type === "visit" && end > timeToMinutes(item.time) || item.type === "accommodation") return [{ name: item.name, end }];
+        return [];
+      }).sort((a, b) => a.end - b.end).at(-1);
+      const passed = last !== undefined && sameVisitName(last.name, endPlace, city)
+        && (latest === undefined || last.end <= timeToMinutes(latest))
+        && (earliest === undefined || last.end >= timeToMinutes(earliest));
+      add("day-end-place", passed, `第 ${dayNumber} 天须${latest === undefined ? "" : `${latest} 前`}在「${endPlace}」结束${passed ? "；符合" : `；当前最后到达「${last?.name ?? "未安排"}」`}`, index + 1);
+    }
+    const findVisit = (name: string) => day.items.filter(item => item.type === "visit" && sameVisitName(item.name, name, city));
+    for (const entry of durations ?? []) {
+      const hits = findVisit(entry.name), visit = hits.length === 1 ? hits[0] : undefined;
+      const actual = visit?.time && itemEndMinutes(visit) !== undefined ? itemEndMinutes(visit)! - timeToMinutes(visit.time) : 0;
+      const passed = actual >= entry.min_minutes && (visit?.planned_duration_min === undefined || visit.planned_duration_min >= entry.min_minutes);
+      add("visit-duration", passed, `第 ${dayNumber} 天「${entry.name}」游览至少 ${entry.min_minutes} 分钟；实际 ${actual} 分钟`, index + 1);
+    }
+    if (order) {
+      const visits = order.map(name => { const hits = findVisit(name); return hits.length === 1 ? hits[0] : undefined; });
+      const passed = visits.every((visit, i) => visit?.time && (itemEndMinutes(visit) ?? 0) > timeToMinutes(visit.time)
+        && (i === 0 || (itemEndMinutes(visits[i - 1]!) ?? Infinity) <= timeToMinutes(visit.time)));
+      add("visit-order", passed, `第 ${dayNumber} 天按 ${order.join(" → ")} 的实际游览时间执行${passed ? "；符合" : "；顺序、起止时间或景点缺失"}`, index + 1);
     }
   }
-  if (!options.partial) for (const window of requirements.day_windows ?? []) {
-    if (!itinerary.days[window.day - 1]) add("activity-window", false, `缺少第 ${window.day} 天，无法验证可用时段`);
+  if (!options.partial) for (const day of new Set([...requirements.day_windows ?? [], ...requirements.day_requirements ?? []].map((entry) => entry.day))) {
+    if (seenDays.has(day)) continue;
+    const missing = requirementsForDay(requirements, day);
+    if (missing.start || missing.end) add("activity-window", false, `缺少第 ${day} 天，无法验证可用时段`);
+    if (missing.end_place) add("day-end-place", false, `缺少第 ${day} 天，无法验证结束地点`);
+    if (missing.max_visits_per_day !== undefined) add("daily-visit-limit", false, `缺少第 ${day} 天，无法验证景点上限`);
+    if (missing.visit_durations) add("visit-duration", false, `缺少第 ${day} 天，无法验证指定游览时长`);
+    if (missing.visit_order) add("visit-order", false, `缺少第 ${day} 天，无法验证游览顺序`);
   }
   if (requirements.travelers !== undefined) add("traveler-count", itinerary.travelers === requirements.travelers, `出行人数应为 ${requirements.travelers}；实际 ${itinerary.travelers ?? "未填"}`);
   const stays = itinerary.days.flatMap((day) => day.items.filter((item) => item.type === "accommodation"));

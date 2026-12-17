@@ -5,6 +5,7 @@ import { relative, resolve, sep } from "node:path";
 import type { Session } from "../core/session.ts";
 import { dayTaskCalls, dayTaskRounds } from "../core/day-tasks.ts";
 import { parseItinerary, type Itinerary } from "../tools/itinerary-schema.ts";
+import { compareItineraryQuality, itineraryQualityState } from "../tools/itinerary-quality-progress.ts";
 import {
   validateItinerary,
   expectedDaysFromTitle,
@@ -28,6 +29,7 @@ export interface BudgetIssueAdvice {
 
 export interface ToolBudgetAssessment {
   readonly fingerprint?: string;
+  readonly progress?: BudgetProgress;
   readonly initialLimit: number;
   readonly currentLimit: number;
   readonly usedRounds: number;
@@ -59,11 +61,17 @@ export interface ToolBudgetAssessment {
 export interface BudgetAssessmentOptions {
   readonly rootDir: string;
   readonly previousFingerprint?: string;
+  readonly previousProgress?: BudgetProgress;
   readonly session: Session;
   readonly initialLimit: number;
   readonly currentLimit: number;
   readonly ceiling: number;
   readonly extensionStep: number;
+}
+
+interface BudgetProgress {
+  readonly quality: ReturnType<typeof itineraryQualityState>;
+  readonly evidence: readonly string[];
 }
 
 interface RepairRule {
@@ -154,6 +162,14 @@ export async function assessToolBudget(options: BudgetAssessmentOptions): Promis
   const evidence = new TravelEvidenceStore(options.rootDir);
   await evidence.load().catch(() => undefined); // 无法读取时不虚报“已经查过”。
   const city = itinerary.constraints?.destination ?? options.session.travelState?.brief?.destination;
+  const names = [...(itinerary.constraints?.must_visit ?? []), ...(itinerary.outline ?? []).flatMap((day) => day.visits.map((visit) => visit.name)),
+    ...itinerary.days.flatMap((day) => day.items.flatMap((item) => item.type === "transport" ? [item.from, item.to]
+      : ["visit", "accommodation", "meal"].includes(item.type) ? [item.name] : []))]
+    .filter((name): name is string => !!name);
+  const progress = { quality: itineraryQualityState(itinerary, report), evidence: evidence.usableEvidenceKeys([...new Set(names)], city) };
+  const previous = options.previousProgress;
+  const qualityChange = previous ? compareItineraryQuality(previous.quality, progress.quality) : undefined;
+  const newlyVerified = previous && progress.evidence.some((key) => !previous.evidence.includes(key));
   const items = report.issues.map((issue) => {
     let override: RepairRule | undefined;
     if (issue.code === "unverified-closure" && issue.day !== undefined && city) {
@@ -167,7 +183,8 @@ export async function assessToolBudget(options: BudgetAssessmentOptions): Promis
   const fixable = items.filter((item) => item.category !== "uncertain");
   const strictPass = report.issue_count.P0 === 0 && report.issue_count.P1 === 0;
   const potentialScore = opportunityScore(itinerary, uncertain, itinerary.constraints?.expected_days ?? expectedDaysFromTitle(itinerary.title)).score;
-  const unchanged = options.previousFingerprint !== undefined && fingerprint === options.previousFingerprint;
+  const unchanged = previous ? qualityChange?.regression || !(qualityChange?.improved || newlyVerified)
+    : options.previousFingerprint !== undefined && fingerprint === options.previousFingerprint;
   const blockingFixable = fixable.filter((item) => item.level !== "P2");
   const travel = options.session.travelState?.itinerary;
   const tasks = travel?.title === itinerary.title ? travel.dayTasks ?? [] : [];
@@ -180,13 +197,16 @@ export async function assessToolBudget(options: BudgetAssessmentOptions): Promis
       category: "tool", action: `${day.date} ${day.gaps.join("、")}，优先复用已有候选并增量保存` }];
   });
   const canImprove = !unchanged && ((!strictPass && blockingFixable.length > 0) || budgetWork.length > 0);
-  const summary = unchanged ? "上次追加后已保存内容没有变化，停止自动续期；请先处理未完成的质量项。"
+  const summary = qualityChange?.regression ? "上次追加后的质量指标出现退步，停止自动续期。"
+    : unchanged ? previous ? "上次追加未改善已保存行程，也未增加可用证据，停止自动续期。"
+    : "上次追加后已保存内容没有变化，停止自动续期；请先处理未完成的质量项。"
     : strictPass && budgetWork.length ? `时间线已通过 strict，仍有 ${budgetWork.length} 天需要补选住宿或餐厅。`
     : [repairSummary(report, blockingFixable.length, uncertain.length, canImprove, potentialScore),
       ...(budgetWork.length ? [`另有 ${budgetWork.length} 天需要补选住宿或餐厅。`] : [])].join(" ");
 
   return {
     fingerprint,
+    progress,
     initialLimit: options.initialLimit,
     currentLimit: options.currentLimit,
     usedRounds: options.currentLimit,

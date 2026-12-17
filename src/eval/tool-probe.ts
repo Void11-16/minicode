@@ -14,7 +14,7 @@ export async function probeTravelTools(rootDir: string, onProgress: (message: st
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const directory = join(rootDir, "eval/runs", `tool-probe-${stamp}`);
   await mkdir(directory, { recursive: true });
-  const registry = createDefaultRegistry({ writeRoot: directory, workspace: directory });
+  const registry = createDefaultRegistry({ writeRoot: directory, workspace: directory, search: config });
   const diagnostics = new ToolDiagnostics(), queryAttempts = new Map<string, number>();
   const attractionArgs = { city: "北京", location: "故宫博物院", radius_km: 2, limit: 5 };
   const routeArgs = { city: "北京", stops: ["北京南站", "八达岭长城"], mode: "transit" };

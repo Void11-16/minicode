@@ -1,6 +1,6 @@
 # minicode 核心架构与模块机制
 
-按2026-11-10当前代码梳理，包含travel-v30的必去独立任务和统一工具参数校验。本文件描述已经实现的行为。
+本文以 2026-11-10 的 travel-v30 为基础，记录运行时和工具细节。v0.2.0 新增的任务分流与修订边界见[双 Agent](dual-travel-agent.md)与[修订验收](travel-revision-acceptance.md)。
 
 当前系统使用Node.js原生TypeScript运行，由项目自行实现Agent循环、会话、工具调度、上下文和持久化。运行时依赖包含Ajv，默认注册25个业务工具，另有3个Agent工具目录操作。
 
@@ -9,7 +9,12 @@
 ```mermaid
 flowchart TD
     UI["CLI / Web"] --> R["AgentRuntime：会话队列与生命周期"]
-    R --> A["ChatAgent.run：模型与工具循环"]
+    R --> TR{旅行任务路由}
+    TR --> PL[规划 Agent]
+    TR --> MD[修订 Agent]
+    PL --> A["ChatAgent.run：模型与工具循环"]
+    MD --> A
+    TR -->|一般对话| A
     A --> C["构造并计量本次上下文"]
     S["Session：历史、状态、用量"] --> C
     C --> P["ChatProvider：模型协议与流式请求"]
@@ -31,10 +36,10 @@ flowchart TD
 
 | 入口 | 负责什么 | 主要代码 |
 | --- | --- | --- |
-| CLI | 终端输入、命令、流式展示、会话切换，装配Provider/Registry/Runtime/Store | [app.ts](/Users/coolbloodfrog/minicode/src/cli/app.ts) |
-| Web | Node HTTP接口、SSE、聊天与地图界面、账号隔离、编辑行程 | [server.ts](/Users/coolbloodfrog/minicode/src/web/server.ts)、[index.html](/Users/coolbloodfrog/minicode/src/web/index.html) |
-| MCP | 将工具schema暴露为tools/list，将调用转给Registry；stdio JSON-RPC | [server.ts](/Users/coolbloodfrog/minicode/src/mcp/server.ts) |
-| Eval | 独立案例、真实模型/固定外部环境运行、验收和报告 | [main.ts](/Users/coolbloodfrog/minicode/src/eval/main.ts) |
+| CLI | 终端输入、命令、流式展示、会话切换，装配Provider/Registry/Runtime/Store | [app.ts](../src/cli/app.ts) |
+| Web | Node HTTP接口、SSE、聊天与地图界面、账号隔离、编辑行程 | [server.ts](../src/web/server.ts)、[index.html](../src/web/index.html) |
+| MCP | 将工具schema暴露为tools/list，将调用转给Registry；stdio JSON-RPC | [server.ts](../src/mcp/server.ts) |
+| Eval | 独立案例、真实模型/固定外部环境运行、验收和报告 | [main.ts](../src/eval/main.ts) |
 
 CLI和Web通过Runtime驱动ChatAgent；live评测自己装配ChatAgent并提供预算和检查点策略，因此共用Loop，但不完全复用交互Runtime的执行策略。
 
@@ -42,7 +47,7 @@ SessionService目前只是会话持久化的薄封装，不是承担全部业务
 
 ## 3. Runtime / Scheduler：谁执行、何时执行
 
-代码：[runtime.ts](/Users/coolbloodfrog/minicode/src/runtime/runtime.ts)、[scheduler.ts](/Users/coolbloodfrog/minicode/src/runtime/scheduler.ts)。
+代码：[runtime.ts](../src/runtime/runtime.ts)、[scheduler.ts](../src/runtime/scheduler.ts)。
 
 AgentRuntime保存sessionId到ChatAgent的映射，管理活动轮次、Abort、steer缓冲，以及事件、权限、预算续期和检查点回调。
 
@@ -56,7 +61,7 @@ Runtime管理执行生命周期；具体“模型下一步要调用什么工具�
 
 ## 4. Loop：一次任务如何持续推进
 
-代码：[agent.ts](/Users/coolbloodfrog/minicode/src/agent/agent.ts:249)、[execution-budget.ts](/Users/coolbloodfrog/minicode/src/core/execution-budget.ts)。
+代码：[agent.ts](../src/agent/agent.ts)、[execution-budget.ts](../src/core/execution-budget.ts)。
 
 核心逻辑位于ChatAgent.run，按下列顺序运行：
 
@@ -88,7 +93,7 @@ Runtime管理执行生命周期；具体“模型下一步要调用什么工具�
 
 ## 5. Message / Session：保存了什么，什么发给模型
 
-代码：[message.ts](/Users/coolbloodfrog/minicode/src/core/message.ts)、[session.ts](/Users/coolbloodfrog/minicode/src/core/session.ts)。
+代码：[message.ts](../src/core/message.ts)、[session.ts](../src/core/session.ts)。
 
 | 数据 | 机制与用途 |
 | --- | --- |
@@ -112,7 +117,7 @@ Session.toData/fromData负责序列化和恢复，不负责调用模型。旅行
 
 ## 6. Context：每次请求的输入如何构造
 
-代码：[request.ts](/Users/coolbloodfrog/minicode/src/context/request.ts)、[epoch.ts](/Users/coolbloodfrog/minicode/src/context/epoch.ts)、[travel-context.ts](/Users/coolbloodfrog/minicode/src/core/travel-context.ts)、[prompt.ts](/Users/coolbloodfrog/minicode/src/agent/prompt.ts)。
+代码：[request.ts](../src/context/request.ts)、[epoch.ts](../src/context/epoch.ts)、[travel-context.ts](../src/core/travel-context.ts)、[prompt.ts](../src/agent/prompt.ts)。
 
 一次完整输入由以下部分组成：
 
@@ -138,7 +143,7 @@ Session.toData/fromData负责序列化和恢复，不负责调用模型。旅行
 
 ## 7. Tool：从模型参数到实际执行
 
-代码：[tool.ts](/Users/coolbloodfrog/minicode/src/tools/tool.ts)、[tool-contract.ts](/Users/coolbloodfrog/minicode/src/tools/tool-contract.ts)、[activation.ts](/Users/coolbloodfrog/minicode/src/tools/activation.ts)、[all.ts](/Users/coolbloodfrog/minicode/src/tools/all.ts)。
+代码：[tool.ts](../src/tools/tool.ts)、[tool-contract.ts](../src/tools/tool-contract.ts)、[activation.ts](../src/tools/activation.ts)、[all.ts](../src/tools/all.ts)。
 
 Tool的基本契约是name、description、parameters、execute(args,ctx)，还有effect、outputKind和权限等元数据。execute的通用返回值目前是字符串；行程保存/读取另通过onItinerary回调传回结构化ItinerarySnapshot。
 
@@ -161,13 +166,13 @@ ToolRegistry负责注册表、工具定义导出、执行入口、证据仓库�
 
 schema检查结构，业务规则检查城市、实体、证据、日期和覆盖关系。工具参数错误仍占Agent的调用尝试预算，但不会进入外部查询的次数扣额或业务写入。
 
-ToolContext由宿主注入workspace、AbortSignal、城市/需求、证据仓库、日期scope、operationId和状态回调。权限通过工具的requiresConfirmation/needsConfirmation与宿主onPermission回调决定；CLI/Web共享[permission-policy.ts](/Users/coolbloodfrog/minicode/src/service/permission-policy.ts)中的ask/edits/trust策略及会话批准记忆。
+ToolContext由宿主注入workspace、AbortSignal、城市/需求、证据仓库、日期scope、operationId和状态回调。权限通过工具的requiresConfirmation/needsConfirmation与宿主onPermission回调决定；CLI/Web共享[permission-policy.ts](../src/service/permission-policy.ts)中的ask/edits/trust策略及会话批准记忆。
 
 工具加载通过find_tools/activate_tools/deactivate_tools管理，每会话最多12个可选工具。旅行保存、读取、校验和逐日路线等工具按模式常驻。直接调用尚未激活的已注册工具时，Agent可自动激活；注册存在、已激活和本阶段允许是三个条件。
 
 ## 8. 旅行任务与进展控制
 
-代码：[day-tasks.ts](/Users/coolbloodfrog/minicode/src/core/day-tasks.ts)、[planning-layers.ts](/Users/coolbloodfrog/minicode/src/core/planning-layers.ts)、[travel-progress.ts](/Users/coolbloodfrog/minicode/src/agent/travel-progress.ts)、[required-visits.ts](/Users/coolbloodfrog/minicode/src/tools/required-visits.ts)。
+代码：[day-tasks.ts](../src/core/day-tasks.ts)、[planning-layers.ts](../src/core/planning-layers.ts)、[travel-progress.ts](../src/agent/travel-progress.ts)、[required-visits.ts](../src/tools/required-visits.ts)。
 
 执行顺序为：先覆盖全部日期的基础outline，再处理未预留必去的独立识别任务，然后逐日核验可行性，最后逐日细排时间路线。
 
@@ -183,7 +188,7 @@ ToolContext由宿主注入workspace、AbortSignal、城市/需求、证据仓库
 
 ## 9. Evidence / Cache：真实数据如何进入行程
 
-代码：[travel-evidence.ts](/Users/coolbloodfrog/minicode/src/tools/travel-evidence.ts)、[travel-query.ts](/Users/coolbloodfrog/minicode/src/tools/travel-query.ts)、[discovery-pool.ts](/Users/coolbloodfrog/minicode/src/tools/discovery-pool.ts)、[opening-facts.ts](/Users/coolbloodfrog/minicode/src/tools/opening-facts.ts)。
+代码：[travel-evidence.ts](../src/tools/travel-evidence.ts)、[travel-query.ts](../src/tools/travel-query.ts)、[discovery-pool.ts](../src/tools/discovery-pool.ts)、[opening-facts.ts](../src/tools/opening-facts.ts)。
 
 TravelEvidenceStore保存工具实际观察到的地点、路线、开放字段、包含关系和来源时间。模型参数不会直接成为已核验证据。保存行程时根据城市、名称和ID绑定真实坐标、来源、价格与路线数据，核验标记由程序回填。
 
@@ -203,7 +208,7 @@ TravelEvidenceStore保存工具实际观察到的地点、路线、开放字段�
 
 ## 10. Itinerary / Validation / Commit：产物如何成为当前版本
 
-代码：[itinerary.ts](/Users/coolbloodfrog/minicode/src/tools/itinerary.ts)、[itinerary-validator.ts](/Users/coolbloodfrog/minicode/src/tools/itinerary-validator.ts)、[managed-operation.ts](/Users/coolbloodfrog/minicode/src/storage/managed-operation.ts)、[plan-files.ts](/Users/coolbloodfrog/minicode/src/tools/plan-files.ts)。
+代码：[itinerary.ts](../src/tools/itinerary.ts)、[itinerary-validator.ts](../src/tools/itinerary-validator.ts)、[managed-operation.ts](../src/storage/managed-operation.ts)、[plan-files.ts](../src/tools/plan-files.ts)。
 
 save_itinerary主要执行以下闭环：
 
@@ -228,7 +233,7 @@ save_itinerary主要执行以下闭环：
 
 ## 11. Provider：模型协议边界
 
-代码：[provider.ts](/Users/coolbloodfrog/minicode/src/llm/provider.ts)、[factory.ts](/Users/coolbloodfrog/minicode/src/llm/factory.ts)、[openai.ts](/Users/coolbloodfrog/minicode/src/llm/openai.ts)。
+代码：[provider.ts](../src/llm/provider.ts)、[factory.ts](../src/llm/factory.ts)、[openai.ts](../src/llm/openai.ts)。
 
 ChatProvider统一chat、chatWithTools及可选的流式/usage方法。Provider返回text或tool_calls，并附usage。OpenAI兼容实现负责HTTP、SSE片段合并、工具调用参数拼接、超时、有限重试、取消和用量归一化；DeepSeek经专用适配接入，未配置模型时可使用Mock。
 
@@ -258,7 +263,7 @@ Provider重试模型网络请求，Registry控制业务查询缓存，ManagedOpe
 
 ## 13. Eval / Diagnostics：如何定位失败
 
-代码：[live.ts](/Users/coolbloodfrog/minicode/src/eval/live.ts)、[metrics.ts](/Users/coolbloodfrog/minicode/src/eval/metrics.ts)、[requirements.ts](/Users/coolbloodfrog/minicode/src/eval/requirements.ts)、[external-world.ts](/Users/coolbloodfrog/minicode/src/eval/external-world.ts)、[tool-diagnostics.ts](/Users/coolbloodfrog/minicode/src/core/tool-diagnostics.ts)。
+代码：[live.ts](../src/eval/live.ts)、[metrics.ts](../src/eval/metrics.ts)、[requirements.ts](../src/eval/requirements.ts)、[external-world.ts](../src/eval/external-world.ts)、[tool-diagnostics.ts](../src/core/tool-diagnostics.ts)。
 
 评测覆盖四种运行方式：已有产物离线验收、真实模型联网生成、真实模型配固定外部世界、单元/集成回归。固定世界替换旅行HTTP响应和场景日期，保持真实Agent、工具解析、校验与保存，并单独报告快照未覆盖的请求。
 

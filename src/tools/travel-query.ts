@@ -1,6 +1,7 @@
 import { calendarDate } from "./opening-schedule.ts";
 import { ToolValidationError } from "../core/tool-error.ts";
 import { normalizeToolArguments } from "./tool-contract.ts";
+import type { VisitInfoAssessment } from "./visit-info-assessment.ts";
 export const TRAVEL_QUERY_TOOLS: readonly string[] = ["search_attractions", "search_stays", "search_restaurants", "get_place_reviews", "get_place_visit_info", "get_weather", "plan_day_routes"];
 export const TRAVEL_ATTRACTION_MIN_RATING = 4.3;
 export function attractionMinRating(value: unknown): number | undefined {
@@ -18,6 +19,7 @@ export interface QueryObservation {
   readonly topic: string;
   readonly status: QueryStatus;
   readonly at: number;
+  readonly opening_lookup?: VisitInfoAssessment;
 }
 
 export function normalizePlaceName(value: unknown): unknown {
@@ -39,7 +41,11 @@ export function normalizeVisitInfoArgs(args: Record<string, unknown>): Record<st
   if (args.aspect !== undefined) throw new ToolValidationError([{ code: "VISIT_INFO_USE_FIELDS", path: "aspect", message: "参观资料工具不使用aspect。", hint: "使用fields选择所缺字段；时长用visit_duration。" }]);
   const place = normalizePlaceName(args.place);
   const fields = args.fields === undefined ? requestedOpeningFields({ place }) : args.fields;
-  if (!Array.isArray(fields) || !fields.length || fields.some((v) => !VISIT_INFO_FIELDS.includes(v))) throw new ToolValidationError([{ code: "VISIT_INFO_FIELDS_INVALID", path: "fields", message: "fields须是有效且非空的参观字段数组。", hint: `可用字段：${VISIT_INFO_FIELDS.join(",")}` }]);
+  if (!Array.isArray(fields) || !fields.length || fields.some((v) => !VISIT_INFO_FIELDS.includes(v))) {
+    const invalid = Array.isArray(fields) ? fields.filter((v) => !VISIT_INFO_FIELDS.includes(v)).map(String).join("、") : "";
+    throw new ToolValidationError([{ code: "VISIT_INFO_FIELDS_INVALID", path: "fields", message: invalid ? `参观资料工具不支持字段「${invalid}」。` : "fields须是非空的参观字段数组。",
+      hint: `可用字段：${VISIT_INFO_FIELDS.join(",")}。地点名称、坐标或门票参考价请通过地点检索核对。` }]);
+  }
   const visitDate = args.visit_date === undefined ? undefined : typeof args.visit_date === "string" ? calendarDate(args.visit_date.trim()) : undefined;
   if (args.visit_date !== undefined && !visitDate) throw new ToolValidationError([{ code: "VISIT_INFO_DATE_INVALID", path: "visit_date", message: "visit_date须是有效YYYY-MM-DD日期。", hint: "填写实际访问日期，未确定则省略。" }]);
   return { ...args, place, city: typeof args.city === "string" ? args.city.trim() : args.city, fields: [...new Set(fields)].sort(), visit_date: visitDate };

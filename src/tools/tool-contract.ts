@@ -37,19 +37,29 @@ export function normalizeToolArguments(name: string, input: Record<string, unkno
     corrections.push("leg_modes已指定每段方式，补齐mode");
   }
   if (name === "get_place_visit_info") {
-    const aliases = ["name", "query"].filter((key) => args[key] !== undefined);
+    const aliases = ["name", "query", "location"].filter((key) => args[key] !== undefined);
     const values = [args.place, ...aliases.map((key) => args[key])].filter((value) => value !== undefined);
     if (values.length > 1 && new Set(values.map((value) => typeof value === "string" ? value.trim() : value)).size > 1) {
-      throw new ToolValidationError([{ code: "TOOL_ARGUMENT_ALIAS_CONFLICT", path: "place", message: "place与name/query指向不同地点，不能自动选择。", hint: "只提供一个明确的place，不要混入另一个地点或检索指令。" }]);
+      throw new ToolValidationError([{ code: "TOOL_ARGUMENT_ALIAS_CONFLICT", path: "place", message: "地点参数指向不同地点，不能自动选择。", hint: "只提供一个明确的place，不要混入另一个地点或检索指令。" }]);
     }
     if (args.place === undefined && aliases.length) args.place = args[aliases[0]!];
     for (const key of aliases) { delete args[key]; corrections.push(`${key}→place`); }
     const fields = args.fields;
     const mapping: Record<string, string> = { opening_hours: "hours", closed_on: "closure", duration: "visit_duration" };
-    if (Array.isArray(fields)) args.fields = fields.map((field) => {
-      if (typeof field === "string" && mapping[field]) { corrections.push(`fields.${field}→${mapping[field]}`); return mapping[field]; }
-      return field;
-    });
+    if (Array.isArray(fields)) {
+      const separate = new Set(["name", "location", "ticket", "ticket_price"]);
+      const hasVisitFields = fields.some((field) => typeof field === "string" && !separate.has(field));
+      args.fields = fields.flatMap((field) => {
+        if (typeof field !== "string") return [field];
+        const canonical = Object.hasOwn(mapping, field) ? mapping[field] : undefined;
+        if (canonical) { corrections.push(`fields.${field}→${canonical}`); return [canonical]; }
+        if (hasVisitFields && separate.has(field)) {
+          corrections.push(`fields.${field}不属于参观资料，本次未核验该项`);
+          return [];
+        }
+        return [field];
+      });
+    }
   }
   return { args, corrections: [...new Set(corrections)] };
 }

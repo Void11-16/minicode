@@ -120,6 +120,38 @@ test("只读加载和查询路线不会自动修改已保存的草稿", async (t
   assert.equal((await f.load()).revision, 1); assert.equal(f.budget.calls, 2);
 });
 
+test("默认公交查不到时采用已核验的短程步行，保留其他已核验路段", async (t) => {
+  const input = { title, constraints: { destination: "北京", require_routes: true }, schedule: { date, visits: [
+    { name: "甲景点", duration_min: 60 }, { name: "乙景点", duration_min: 60 }, { name: "丙景点", duration_min: 60 },
+  ], mode: "transit" } };
+  const f = await fixture(t, [call("save_itinerary", input), text], undefined, undefined, true);
+  await f.registry.evidence.observePlaces("search_attractions", "北京", "丙景点 | 坐标 39.9280,116.4000", "amap");
+  const record = (from: string, to: string, mode: string, requestMode = mode) => f.registry.evidence.observeRoutes([{
+    city: "北京", from, to, mode, request_mode: requestMode, duration_min: 5, distance_km: 0.4, estimated: false,
+    from_point: f.registry.evidence.point(from, "北京")!, to_point: f.registry.evidence.point(to, "北京")!,
+  }]);
+  const [original] = await record("乙景点", "丙景点", "transit");
+  const queries: string[] = [];
+  f.registry.register({ ...createPlanRoutesTool(), async execute(args) {
+    queries.push(String(args.mode));
+    assert.deepEqual(args.stops, ["甲景点", "乙景点"]);
+    if (args.mode === "transit") await record("甲景点", "乙景点", "driving", "transit");
+    else await record("甲景点", "乙景点", "walking");
+    return "已查路线";
+  } });
+  const reply = await f.agent.run("规划北京行程", { maxToolRounds: 12 });
+  const saved = await f.load(), legs = saved.days[0]!.items.filter((item) => item.type === "transport");
+  assert.deepEqual(queries, ["transit", "walking"]);
+  assert.deepEqual(legs.map((leg) => [leg.transport_mode, leg.route_verified]), [["walking", true], ["transit", true]]);
+  assert.equal(legs[1]?.route_evidence_id, original?.id);
+  assert.match(reply, /strict 通过/);
+  const before = JSON.stringify(saved);
+  await assert.rejects(f.registry.execute("save_itinerary", JSON.stringify({ title, schedule: {
+    date, visits: input.schedule.visits, mode: "walking", leg_modes: ["walking", "walking"],
+  } }), { workspace: f.root, protectItineraryQuality: true }), /ITINERARY_QUALITY_REGRESSION/);
+  assert.equal(JSON.stringify(await f.load()), before);
+});
+
 test("保存新顺序和方式后自动补查变化路段，复用不变段，最后保存核验版本", async (t) => {
   const initial = call("save_itinerary", {
     title, constraints: { destination: "北京", require_routes: true },
@@ -129,7 +161,7 @@ test("保存新顺序和方式后自动补查变化路段，复用不变段，�
     title, schedule: { date, visits: ["甲景点", "乙景点", "丁景点", "丙景点"].map((name) => ({ name, duration_min: 40 })),
       mode: "walking", leg_modes: ["walking", "transit", "walking"] },
   });
-  const f = await fixture(t, [initial, replace, text], undefined, undefined, true);
+  const f = await fixture(t, [initial, text, replace, text], undefined, undefined, true);
   await f.registry.evidence.observePlaces("search_attractions", "北京", "丙景点 | 坐标 39.9200,116.4000\n丁景点 | 坐标 39.9250,116.4050", "amap");
   const queries: { stops: string[]; modes: string[] }[] = [];
   f.registry.register({ ...createPlanRoutesTool(), async execute(args, ctx) {
@@ -142,7 +174,8 @@ test("保存新顺序和方式后自动补查变化路段，复用不变段，�
     })));
     return "已查路线";
   } });
-  const reply = await f.agent.run("规划行程", { maxToolRounds: 20, cumulativeBudget: f.budget });
+  await f.agent.run("规划行程", { maxToolRounds: 20 });
+  const reply = await f.agent.run("请调整当天顺序，增加丁景点", { maxToolRounds: 20 });
   assert.deepEqual(queries, [
     { stops: ["甲景点", "乙景点", "丙景点"], modes: ["walking", "walking"] },
     { stops: ["乙景点", "丁景点", "丙景点"], modes: ["transit", "walking"] },

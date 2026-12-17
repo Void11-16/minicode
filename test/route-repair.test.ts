@@ -193,5 +193,5 @@ test("晚间活动和晚返酒店不受默认18点参考上限限制，明确截
   assert.equal(plan.days[0]!.items.find((i) => i.id === "hotel")!.time, "20:30");
   assert.equal(report.issues.some((i) => ["outside-day-window", "incomplete-day-end"].includes(i.code)), false);
   assert.ok(validateItinerary({ ...plan, days: [{ ...plan.days[0]!, available_end: "18:30" }] }).issues.some((i) => i.code === "outside-day-window"));
-  assert.match(TRAVEL_SYSTEM_PROMPT, /不是活动上限或返店截止/); assert.match(TRAVEL_SYSTEM_PROMPT, /未知留空/);
+  assert.match(TRAVEL_SYSTEM_PROMPT, /白天覆盖参考/); assert.match(TRAVEL_SYSTEM_PROMPT, /未知留空/);
 });

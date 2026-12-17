@@ -1,5 +1,6 @@
 import { externalNow } from "../core/external-environment.ts";
 import { normalizeToolArguments, parseToolInput, validateToolArguments } from "./tool-contract.ts";
+import { compactToolDefinition } from "./tool-compact.ts";
 import { attachExecutionState, executionStateOf, reportExecution, type ExecutionContext, type ToolExecutionState } from "../core/execution-state.ts";
 import { recoverManagedOperations } from "../storage/managed-operation.ts";
 import { annotateToolCall, toolErrorCategory } from "../core/tool-diagnostics.ts";
@@ -16,6 +17,7 @@ import { discoveryCenterName, DiscoveryBudgetError, type DiscoveryTool } from ".
 import { convertPoint } from "./coordinates.ts";
 import type { GeoResult } from "./geocoding.ts";
 import { briefBudgetPlan } from "./brief.ts";
+import type { VisitInfoAssessment } from "./visit-info-assessment.ts";
 
 export interface ItinerarySnapshot {
   readonly itinerary: Itinerary;
@@ -56,9 +58,17 @@ export function assertInsideRoot(rootDir: string, absolute: string): void {
 
 /** 单次工具调用的运行上下文：工作区（文件/命令的根）与中断信号 */
 export interface ToolContext extends ExecutionContext {
+  readonly onVisitInfoAssessment?: (assessment: VisitInfoAssessment) => void;
   readonly onArgumentsPrepared?: (args: Record<string, unknown>, corrections: readonly string[]) => void;
   readonly basicPlanning?: boolean;
   readonly dayPlanningScope?: import("../core/day-tasks.ts").DayPlanningScope;
+  /** 自动生成与修订的候选使用同一套保留已验证成果的规则。 */
+  readonly protectItineraryQuality?: boolean;
+  /** 从当前用户请求固化的目标，不接受模型放宽；与两种执行方案共用。 */
+  readonly revisionRequirements?: import("./travel-requirements.ts").TravelDayRequirement;
+  readonly allowEquivalentRevision?: boolean;
+  /** 多日修复的显式锁定范围；内部批量排程不能因刷新证据改写其他日期。 */
+  readonly lockedItineraryDates?: readonly string[];
   /** 当前会话正在创建行程，不能以标题碰撞隐式选中旧行程。 */
   readonly newTravelPlan?: boolean;
   readonly isolateDisjointTripDates?: boolean;
@@ -74,6 +84,10 @@ export interface ToolContext extends ExecutionContext {
   readonly evidence?: TravelEvidenceStore;
   readonly onBrief?: (brief: import("./brief.ts").TravelBrief) => void;
   readonly onItinerary?: (snapshot: ItinerarySnapshot) => void;
+  /** 宿主指定的修订范围在持锁提交前核对，失败时保留原版本。 */
+  readonly assertItineraryCandidate?: (candidate: Itinerary, saved: Itinerary | null) => void;
+  /** 修复需求在标题锁内基于磁盘最新版本合并，避免并发补丁互相覆盖。 */
+  readonly mergeTravelBriefPatch?: (current: import("./brief.ts").TravelBrief, args: Record<string, unknown>) => Record<string, unknown>;
   readonly readVersions?: Map<string, string>;
   /** 已读范围只在对应工具结果完整交付后生效。 */
   readonly readCallId?: string;
@@ -108,6 +122,8 @@ export interface Tool {
   readonly alwaysActive?: boolean | "travel";
   /** 返回结果类型，供裁剪结果和模型快速判断数据结构 */
   readonly outputKind?: ToolOutputKind;
+  /** 内部工具：保留执行能力，但不进入模型可见定义/工具目录。 */
+  readonly hidden?: boolean;
   /** 执行工具，返回 LLM 可读的文本结果（出错时 throw，由 Agent 捕获回传） */
   execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<string>;
 
@@ -206,13 +222,12 @@ export class ToolRegistry {
 
   /** 导出为 LLM API 的 tools 参数；省略 names 时导出全部（MCP 等场景） */
   definitions(names?: ReadonlySet<string>): ToolDefinition[] {
+    const compact = process.env.MINICODE_COMPACT_TOOLS === "1";
     return [...this.tools.values()]
-      .filter((tool) => names === undefined || names.has(tool.name))
-      .map(({ name, description, parameters }) => ({
-        name,
-        description: toolOutputDescription(description, this.tools.get(name)),
-        parameters,
-      }));
+      .filter((tool) => !tool.hidden && (names === undefined || names.has(tool.name)))
+      .map((tool) => compact
+        ? { ...compactToolDefinition(tool), description: toolOutputDescription(compactToolDefinition(tool).description, tool) }
+        : { name: tool.name, description: toolOutputDescription(tool.description, tool), parameters: tool.parameters });
   }
 
   /**
@@ -246,7 +261,7 @@ export class ToolRegistry {
     }
     const destination = context.destination;
     if (destination !== undefined) {
-      if (name === "search_attractions" || name === "get_place_reviews" || name === "get_place_visit_info") args.city = destination;
+      if (name === "search_attractions" || name === "get_place_reviews" || name === "get_place_visit_info" && !args.city) args.city = destination;
       if (name === "search_stays" || name === "search_restaurants") args.region = destination;
       if (name === "geocode" || name === "plan_day_routes") args.city = destination;
     }
@@ -346,6 +361,7 @@ export class ToolRegistry {
     const execute = async (): Promise<string> => {
       const startedAt = externalNow().getTime();
       let sourceAt: number | undefined;
+      let openingLookup: VisitInfoAssessment | undefined;
       let sourceReused = false;
       let discoveryStarted = false;
       let discoveryReused = false;
@@ -382,7 +398,8 @@ export class ToolRegistry {
         sourceReused = true; annotateToolCall({ execution: "cache_hit" });
       };
       let output: string;
-      try { output = await tool.execute(args, pooledDiscovery ? { ...context, beforeDiscoveryFetch, onDiscoveryReuse } : { ...context, onQueryReuse }); }
+      const onVisitInfoAssessment = (assessment: VisitInfoAssessment) => { openingLookup = assessment; context.onVisitInfoAssessment?.(assessment); };
+      try { output = await tool.execute(args, pooledDiscovery ? { ...context, beforeDiscoveryFetch, onDiscoveryReuse } : { ...context, onQueryReuse, onVisitInfoAssessment }); }
       catch (error) { if (error instanceof DiscoveryBudgetError) return error.message; throw error; }
       if (pooledDiscovery && !discoveryStarted && !discoveryReused && context.queryStats) context.queryStats.executed++;
       context.signal?.throwIfAborted();
@@ -393,7 +410,9 @@ export class ToolRegistry {
       if (cacheable && !/仅历史参考|开放信息查询受阻|评价信息查询受阻|未找到|失败|不可用|没有.*(?:餐厅|景点)/.test(output)) context.evidence.cache(key, output, sourceAt ?? startedAt);
       if (cacheable) {
         const fields = queryFields(name, args);
-        const status: QueryStatus = openingFields ? (/搜索失败|仅历史参考|开放信息查询受阻/.test(output) ? "failed" : (() => {
+        const status: QueryStatus = openingLookup ? openingLookup.supported.length ? openingLookup.supported.length === openingLookup.requested.length && !openingLookup.requested.includes("visit_duration") ? "verified" : "returned"
+          : ["blocked", "unreadable"].includes(openingLookup.outcome) || /搜索失败|开放信息查询受阻/.test(output) ? "failed" : "unavailable"
+          : openingFields ? (/搜索失败|仅历史参考|开放信息查询受阻/.test(output) ? "failed" : (() => {
           const known = context.evidence.openingFactsFor(fields.city, fields.entity, visitDate);
           const verified = openingFields.filter((f) => (known[f]?.status === "verified" && !isHistoricalOpening(known[f])) || (f === "closure" && context.evidence.hasVerifiedClosure(fields.city, fields.entity, visitDate))).length;
           const duration = (args.fields as string[]).includes("visit_duration");
@@ -405,7 +424,7 @@ export class ToolRegistry {
           : /没有搜到|没有.*(?:餐厅|景点)/.test(output) ? "unavailable"
           : "returned";
         annotateToolCall({ query_status: status });
-        await context.evidence.observeQuery({ ...fields, key, status, at: sourceAt ?? startedAt });
+        await context.evidence.observeQuery({ ...fields, key, status, at: sourceAt ?? startedAt, ...(openingLookup ? { opening_lookup: openingLookup } : {}) });
       }
       const evidenceKeys = context.evidence.diagnosticEvidenceKeys(output);
       annotateToolCall({ evidence_keys: evidenceKeys, new_evidence_keys: evidenceKeys.filter((key) => !beforeEvidence.has(key)) });

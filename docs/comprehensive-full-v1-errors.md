@@ -4,7 +4,7 @@
 
 - 自动结果：5/12 通过，7 未通过。
 - 模型：deepseek/deepseek-chat；提示词：travel-v25；套件：comprehensive@2026.11.2。
-- 原始汇总：[report.md](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/report.md) · [report.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/report.json)。
+- 原始汇总：report.md（本地归档） · report.json（本地归档）。
 - “最终质量问题”来自保存的 .quality.json；“独立验收”来自 attempt 指标，两者不是同一份检查。例如福州通用 P1 为 0，但用户时间窗验收失败。
 - 执行错误示例保留 Session 中实际可见的原文；历史会话经过压缩，可见错误条数可能与完整工具诊断计数不同。
 
@@ -12,20 +12,20 @@
 
 | 案例 | 天数 | P0/P1/P2 | 原始质量报告 | 原始执行记录 |
 | --- | --- | --- | --- | --- |
-| 杭州两日游亲子版 | 0/2 | 0/4/0 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/plans/杭州亲子两日游.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/tool-diagnostics.json) |
-| 苏州三日游长辈版 | 3/3 | 0/1/9 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/plans/苏州三日慢游携70岁父母.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/tool-diagnostics.json) |
-| 成都三日游素食版 | 2/3 | 0/4/10 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/plans/成都三日人文街区素食之旅.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/tool-diagnostics.json) |
-| 北京三日游固定住宿版 | 0/3 | 0/6/0 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/plans/北京三日游.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/tool-diagnostics.json) |
-| 赤峰五日游远郊混排版 | 2/5 | 0/13/14 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/plans/赤峰五日自驾游.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/tool-diagnostics.json) |
-| 杭州两日游天气备选版 | 2/2 | 0/3/14 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/plans/杭州两日游.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/tool-diagnostics.json) |
-| 福州四日游慢逛避雷版 | 4/4 | 0/0/4 | [质量明细](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/plans/福州四日慢游.quality.md) | [Session](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/session.json) · [诊断](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/tool-diagnostics.json) |
+| 杭州两日游亲子版 | 0/2 | 0/4/0 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
+| 苏州三日游长辈版 | 3/3 | 0/1/9 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
+| 成都三日游素食版 | 2/3 | 0/4/10 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
+| 北京三日游固定住宿版 | 0/3 | 0/6/0 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
+| 赤峰五日游远郊混排版 | 2/5 | 0/13/14 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
+| 杭州两日游天气备选版 | 2/2 | 0/3/14 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
+| 福州四日游慢逛避雷版 | 4/4 | 0/0/4 | 质量明细（本地归档） | Session（本地归档） · 诊断（本地归档） |
 
 ## 1. 杭州两日游亲子版（hangzhou-2d-family）
 
 - 自动状态：quality_failed；质量状态：needs_revision；分数 0；保存 0/2 天。
 - 工具调用 40 次，诊断错误 17 次；Session 可见错误 17 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/plans/杭州亲子两日游.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-family/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -98,8 +98,8 @@ execution_state: {"operation_id":"sess_1794221746868_47f9f1d4:msg_1794221901815_
 
 - 自动状态：quality_failed；质量状态：needs_revision；分数 97；保存 3/3 天。
 - 工具调用 46 次，诊断错误 7 次；Session 可见错误 7 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/plans/苏州三日慢游携70岁父母.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/suzhou-3d-senior/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -188,8 +188,8 @@ execution_state: {"operation_id":"sess_1794221901911_37e65f1b:msg_1794222016355_
 
 - 自动状态：quality_failed；质量状态：needs_revision；分数 63；保存 2/3 天。
 - 工具调用 63 次，诊断错误 1 次；Session 可见错误 1 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/plans/成都三日人文街区素食之旅.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chengdu-3d-vegetarian/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -238,8 +238,8 @@ execution_state: {"execution_status":"failed","effect_status":"none","recovery_a
 
 - 自动状态：quality_failed；质量状态：needs_revision；分数 0；保存 0/3 天。
 - 工具调用 47 次，诊断错误 21 次；Session 可见错误 5 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/plans/北京三日游.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-3d-fixed-hotel/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -347,8 +347,8 @@ execution_state: {"operation_id":"sess_1794222361766_9b7e2241:msg_1794222554882_
 
 - 自动状态：quality_failed；质量状态：needs_revision；分数 33；保存 2/5 天。
 - 工具调用 71 次，诊断错误 3 次；Session 可见错误 3 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/plans/赤峰五日自驾游.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -397,7 +397,7 @@ execution_state: {"operation_id":"sess_1794222361766_9b7e2241:msg_1794222554882_
 
 ````text
 [tool-result type=error chars=291]
-工具执行失败: 文件不存在: /Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/.minicode/artifacts/sess_1794222670897_cb892890/search_stays-call_00.txt
+工具执行失败: 文件不存在: ../eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/.minicode/artifacts/sess_1794222670897_cb892890/search_stays-call_00.txt
 execution_state: {"execution_status":"failed","effect_status":"none","recovery_action":"manual_review"}
 ````
 
@@ -405,7 +405,7 @@ execution_state: {"execution_status":"failed","effect_status":"none","recovery_a
 
 ````text
 [tool-result type=error chars=310]
-工具执行失败: 文件不存在: /Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/.minicode/artifacts/sess_1794222670897_cb892890/search_stays-call_00_hotel_search_batch.txt
+工具执行失败: 文件不存在: ../eval/runs/comprehensive-full-v1/cases/chifeng-5d-remote-mix/attempt-1/.minicode/artifacts/sess_1794222670897_cb892890/search_stays-call_00_hotel_search_batch.txt
 execution_state: {"execution_status":"failed","effect_status":"none","recovery_action":"manual_review"}
 ````
 
@@ -418,8 +418,8 @@ execution_state: {"execution_status":"failed","effect_status":"none","recovery_a
 
 - 自动状态：quality_failed；质量状态：needs_confirmation；分数 93；保存 2/2 天。
 - 工具调用 53 次，诊断错误 5 次；Session 可见错误 5 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/plans/杭州两日游.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/hangzhou-2d-weather-backup/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -502,8 +502,8 @@ execution_state: {"operation_id":"sess_1794222763069_e1014de1:msg_1794222817517_
 
 - 自动状态：quality_failed；质量状态：needs_confirmation；分数 99；保存 4/4 天。
 - 工具调用 79 次，诊断错误 16 次；Session 可见错误 16 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/plans/福州四日慢游.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/fuzhou-4d-slow-exclusions/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -593,8 +593,8 @@ execution_state: {"execution_status":"failed","effect_status":"not_committed","r
 
 - 自动状态：passed；质量状态：needs_confirmation；分数 98；保存 1/1 天。
 - 工具调用 14 次，诊断错误 0 次；Session 可见错误 0 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-1d-late-arrival/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-1d-late-arrival/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-1d-late-arrival/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-1d-late-arrival/attempt-1/plans/北京一日游天坛-1300-2000.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/beijing-1d-late-arrival/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -622,8 +622,8 @@ Session 中没有可见的工具错误原文；完整调用情况见工具诊断
 
 - 自动状态：passed；质量状态：needs_confirmation；分数 99；保存 2/2 天。
 - 工具调用 36 次，诊断错误 2 次；Session 可见错误 2 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-low-budget/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-low-budget/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-low-budget/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-low-budget/attempt-1/plans/上海两日穷游公共交通免费景点.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-low-budget/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -669,8 +669,8 @@ execution_state: {"operation_id":"sess_1794222023892_61edea64:msg_1794222108594_
 
 - 自动状态：passed；质量状态：needs_confirmation；分数 98；保存 3/3 天。
 - 工具调用 40 次，诊断错误 2 次；Session 可见错误 2 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/xian-3d-monday-closure/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/xian-3d-monday-closure/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/xian-3d-monday-closure/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/xian-3d-monday-closure/attempt-1/plans/西安三日游2026-11-16-至-11-18.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/xian-3d-monday-closure/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -721,7 +721,7 @@ execution_state: {"execution_status":"failed","effect_status":"not_committed","r
 
 ````text
 [tool-result type=error chars=334]
-工具执行失败: 参数不是合法 JSON: {"title": "西安三日游（2026-11-16 至 11-18）", "budget_per_person_yuan": 2000, "days": [{"date": "2026-11-17", "day_type": "full", "theme": "陕历博（周二开放）·大雁塔线，雁塔区深度一日", "items": [{"type": "transport", "from": "回
+工具执行失败: 参数不是合法 JSON: {"title": "西安三日游（2026-11-16 至 11-18）", "budget_per_person_yuan": 2000, "days": {"date": "2026-11-17", "day_type": "full", "theme": "陕历博（周二开放）·大雁塔线，雁塔区深度一日", "items": [{"type": "transport", "from": "回
 execution_state: {"execution_status":"failed","effect_status":"not_committed","recovery_action":"fix_arguments"}
 ````
 
@@ -734,8 +734,8 @@ execution_state: {"execution_status":"failed","effect_status":"not_committed","r
 
 - 自动状态：passed；质量状态：needs_confirmation；分数 99；保存 2/2 天。
 - 工具调用 35 次，诊断错误 10 次；Session 可见错误 10 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/quzhou-2d-arrival-departure/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/quzhou-2d-arrival-departure/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/quzhou-2d-arrival-departure/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/quzhou-2d-arrival-departure/attempt-1/plans/衢州两日游11月14日15日.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/quzhou-2d-arrival-departure/attempt-1/final-itinerary.json)。
+- 原始记录：[attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -781,8 +781,8 @@ execution_state: {"operation_id":"sess_1794222554987_9524947c:msg_1794222668401_
 
 - 自动状态：passed；质量状态：needs_confirmation；分数 99；保存 2/2 天。
 - 工具调用 36 次，诊断错误 10 次；Session 可见错误 10 条。
-- 原始记录：[attempt.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-accessible/attempt-1/attempt.json) · [session.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-accessible/attempt-1/session.json) · [tool-diagnostics.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-accessible/attempt-1/tool-diagnostics.json)。
-- 原始产物：[质量报告](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-accessible/attempt-1/plans/上海无障碍两日游.quality.md) · [final-itinerary.json](/Users/coolbloodfrog/minicode/eval/runs/comprehensive-full-v1/cases/shanghai-2d-accessible/attempt-1/final-itinerary.json)。
+- 原始记录：attempt.json（本地归档） · session.json（本地归档） · tool-diagnostics.json（本地归档）。
+- 原始产物：质量报告（本地归档） · final-itinerary.json（本地归档）。
 
 ### 批次原始失败原因
 
@@ -832,4 +832,4 @@ execution_state: {"operation_id":"sess_1794222873484_c17ad890:msg_1794222978688_
 - 苏州长辈：第三天实际包含至 18:20 的休息/散步/晚饭，唯一 P1 却认作 15:30 后结束太早，需复核规则口径。
 - 4 个缺天案例的自动续跑消息之后均没有新增工具调用；completion_retries=1 不等于实际执行了有效恢复。
 
-原因分析与优先级见 [批次分析](/Users/coolbloodfrog/minicode/docs/comprehensive-full-v1-analysis.md)。
+原因分析与优先级见 [批次分析](../docs/comprehensive-full-v1-analysis.md)。

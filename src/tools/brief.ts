@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { annotateToolCall } from "../core/tool-diagnostics.ts";
-import { parseRequirements, validTravelDate, type TravelRequirements } from "./travel-requirements.ts";
+import { mergeDayRequirement, parseRequirements, validTravelDate, type TravelRequirements } from "./travel-requirements.ts";
+import { isDeepStrictEqual } from "node:util";
 import { ToolValidationError } from "../core/tool-error.ts";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,15 +48,29 @@ const clockSchema = { type: "string", pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]
 const timeWindowProperties = { start: clockSchema, end: clockSchema };
 const requirementsSchema = {
   type: "object", additionalProperties: false,
-  description: "用户明确的硬要求；软偏好保留在 avoid/pace/notes。每日上限按主景点计，day 从1开始。",
+  description: "用户明确的要求。day 从1开始；单日要求逐字段优先于全程要求，景点上限按主景点计。",
   properties: {
     dates: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 90 },
     forbidden_visits: { type: "array", items: { type: "string" }, minItems: 1 },
     max_visits_per_day: { type: "integer", minimum: 1 },
     daily_window: { type: "object", required: ["start", "end"], additionalProperties: false, properties: timeWindowProperties },
+    allow_early_finish: { type: "boolean", description: "用户明确要求全程轻松或留白时允许早结束" },
     day_windows: { type: "array", minItems: 1, items: {
       type: "object", required: ["day", "start", "end"], additionalProperties: false,
       properties: { ...timeWindowProperties, day: { type: "integer", minimum: 1, maximum: 90 } },
+    } },
+    day_requirements: { type: "array", minItems: 1, items: {
+      type: "object", required: ["day"], additionalProperties: false, minProperties: 2,
+      properties: {
+        day: { type: "integer", minimum: 1, maximum: 90 },
+        start: { ...clockSchema, description: "当天最早可以开始活动" },
+        end: { ...clockSchema, description: "当天最晚结束活动或到达指定结束地点" },
+        max_visits_per_day: { type: "integer", minimum: 1, description: "当天主景点上限" },
+        allow_early_finish: { type: "boolean", description: "用户明确要求轻松、留白、早休息或只安排半天时填true" },
+        end_place: { type: "string", minLength: 1, description: "用户指定的当天结束地点，例如实际要到达的车站" },
+        visit_durations: { type: "array", minItems: 1, maxItems: 30, items: { type: "object", additionalProperties: false, required: ["name", "min_minutes"], properties: { name: { type: "string", minLength: 1 }, min_minutes: { type: "integer", minimum: 1, maximum: 1440 } } } },
+        visit_order: { type: "array", minItems: 2, maxItems: 30, uniqueItems: true, items: { type: "string", minLength: 1 } },
+      },
     } },
     travelers: { type: "integer", minimum: 1 },
     room_count: { type: "integer", minimum: 1 },
@@ -88,6 +103,7 @@ export const BRIEF_TEMPLATE = [
 export function createSaveTravelBriefTool(rootDir: string = process.cwd()): Tool {
   return {
     name: "save_travel_brief",
+    alwaysActive: "travel",
     effect: "managed_write",
     operationRoot: rootDir,
     description:
@@ -136,14 +152,48 @@ export function createSaveTravelBriefTool(rootDir: string = process.cwd()): Tool
       }
       // 标题分配和需求单提交使用同一把工作区锁，并行会话不能同时占用同一路径。
       return withTripTitleLock(rootDir, async () => {
+        const scoped = ctx?.dayPlanningScope?.edit === "update" ? ctx.dayPlanningScope : undefined;
         const operationTarget = ctx?.operationId ? await managedOperationTarget(rootDir, ctx.operationId, "save_travel_brief", args) : null;
-        const isolate = operationTarget !== null || ctx?.newTravelPlan || (ctx?.isolateDisjointTripDates && await hasDisjointItineraryDates(rootDir, parsed));
+        const isolate = !scoped && (operationTarget !== null || ctx?.newTravelPlan || (ctx?.isolateDisjointTripDates && await hasDisjointItineraryDates(rootDir, parsed)));
         const title = isolate ? await availableBriefTitle(rootDir, parsed, operationTarget) : parsed.title;
         const file = planFileFor(rootDir, "plans/briefs", title, "json");
-        const current = ctx?.brief?.title === title ? ctx.brief : ctx?.newTravelPlan ? undefined : await loadBriefForTitle(rootDir, title);
+        const current = scoped || ctx?.mergeTravelBriefPatch ? await loadBriefForTitle(rootDir, scoped?.title ?? title)
+          : ctx?.brief?.title === title ? ctx.brief : ctx?.newTravelPlan ? undefined : await loadBriefForTitle(rootDir, title);
+        if (ctx?.mergeTravelBriefPatch && !scoped) {
+          if (!current) throw new ToolValidationError([{ code: "TRAVEL_BRIEF_MISSING", path: "title", message: "修复需要已有需求单", hint: "重新选择已有行程。" }]);
+          parsed = parseBrief(ctx.mergeTravelBriefPatch(current, args));
+        }
+        if (scoped) {
+          const added = parsed.requirements?.day_requirements;
+          if (!current || title !== scoped.title || parsed.destination !== current.destination
+            || Object.keys(args).some((key) => !["title", "destination", "requirements"].includes(key))
+            || Object.keys(parsed.requirements ?? {}).some((key) => key !== "day_requirements")
+            || added?.length !== 1 || added[0]?.day !== scoped.day_number) {
+            throw new ToolValidationError([{ code: "DAY_REQUIREMENTS_SCOPE", path: "requirements.day_requirements", date: scoped.date,
+              message: `只接受原行程第 ${scoped.day_number} 天的明确需求更新`, hint: "保留现有标题与目的地，只传本次用户明确改变的当天需求字段。未提交修改。" }]);
+          }
+          const previous = current.requirements?.day_requirements ?? [];
+          const patch = added[0]!;
+          const expected = ctx?.revisionRequirements;
+          if (expected) {
+            const old = previous.find(entry => entry.day === patch.day);
+            for (const [key, value] of Object.entries(patch)) {
+              if (key === "day") continue;
+              const authorized = expected[key as keyof typeof expected] ?? old?.[key as keyof typeof old];
+              if (!isDeepStrictEqual(value, authorized)) throw new ToolValidationError([{ code: "REVISION_REQUIREMENTS_CHANGED", path: `requirements.day_requirements.${key}`, date: scoped.date,
+                message: "不得放宽或自行增加本次未授权的验收要求", hint: "沿用宿主固化的本次修改目标。" }]);
+            }
+          }
+          const entries = [...previous.filter((entry) => entry.day !== patch.day),
+            mergeDayRequirement(previous.find((entry) => entry.day === patch.day), expected ?? patch)].sort((a, b) => a.day - b.day);
+          let requirements: TravelRequirements;
+          try { requirements = parseRequirements({ ...current.requirements, day_requirements: entries }, briefDays(current), title); }
+          catch (error) { throw new ToolValidationError([{ code: "TRAVEL_BRIEF_INVALID", path: "requirements.day_requirements", date: scoped.date, message: String(error), hint: "核对当天时间和行程日序，修改后再提交。" }]); }
+          parsed = { ...current, requirements, requirementVersion: undefined };
+        }
         const requestedTitle = title !== parsed.title ? parsed.title : current?.requestedTitle;
         const savedRatio = ctx?.brief?.title === title ? ctx.brief.budgetOverrunRatio : undefined;
-        const budgetOverrunRatio = ctx?.userRequests?.length ? userBudgetOverrun(ctx.userRequests) ?? savedRatio : parsed.budgetOverrunRatio;
+        const budgetOverrunRatio = !scoped && ctx?.userRequests?.length ? userBudgetOverrun(ctx.userRequests) ?? savedRatio : parsed.budgetOverrunRatio;
         const brief = await resolveBrief(rootDir, { ...parsed, title, requestedTitle, budgetOverrunRatio });
         return runManagedOperation({ root: rootDir, file, tool: "save_travel_brief", request: args, ...ctx,
           onReplay: async () => {
@@ -153,6 +203,7 @@ export function createSaveTravelBriefTool(rootDir: string = process.cwd()): Tool
         }, async (commit) => {
           await commit.commit(JSON.stringify(brief, null, 2));
           ctx?.onBrief?.(brief);
+          if (scoped) return `已更新 ${scoped.date} 的需求，版本 ${brief.requirementVersion}。按新要求修订当天日程。`;
           const assigned = title === parsed.title ? "" : `同名行程已存在，本次独立标题为「${title}」。后续行程工具使用该标题。\n`;
           return `需求单已保存: ${file}\n${assigned}${summarizeBrief(brief)}\n` +
             "空缺项按默认值处理。不要再保存第二份需求单，先用少量候选保存覆盖全部日期、无跨日重复的outline基础安排，再逐日核验和细排；" +

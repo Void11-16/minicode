@@ -33,6 +33,37 @@ function campusKey(label: string): string {
   return nameKey(label).replace(/展馆$|馆区$/, "馆");
 }
 
+/** 只依据明确地址声明判异地；搜索词中出现目标城市不能覆盖正文地址。 */
+export function openingLocationConflict(text: string, city: string): boolean {
+  const target = nameKey(city).replace(/市$/, "");
+  if (!target) return false;
+  const declared: string[] = [];
+  for (const match of text.normalize("NFKC").matchAll(/(?:位于|地处|坐落于|地址(?:为)?\s*[:：])\s*([^。；;\n]{3,100})/g)) {
+    const address = match[1]!.replace(/\s+/g, "").replace(/^(?:中华人民共和国|中国)/, "");
+    const local = address.split(/省|自治区|特别行政区/).at(-1)!;
+    const value = /^([\p{Script=Han}]{2,10}?)市/u.exec(local)?.[1];
+    if (!value) continue;
+    // 县级市可以位于另一个地级市，明确出现目标市时不误拒绝。
+    declared.push(local.startsWith(`${target}市`) || local.slice(0, 24).includes(`${target}市`) ? target : value);
+  }
+  return declared.length > 0 && declared.every((value) => value !== target);
+}
+
+/** 场馆标题是后续时刻的主语边界，不能在正文压缩时丢掉。 */
+export function openingVenueLabel(line: string): string | undefined {
+  const text = line.normalize("NFKC").trim().replace(/^(?:场馆名称|馆名|地点)\s*:\s*|^[一二三四五六七八九十\d]+[、.]\s*/, "");
+  if (/以下简称|又称|亦称|简称|别称|原名/.test(text)) return undefined;
+  const venue = /^([\p{Script=Han}\d·-]{2,40}?(?:博物馆|博物院|纪念馆|美术馆|展览馆|文化馆|公园|景区|展馆)(?:\([^()]{1,12}\))?)(?=$|:|(?:开放|营业|参观)(?:时间|时段|须知))/u.exec(text)?.[1];
+  return venue ?? /^(主馆|本馆|东馆|西馆|南馆|北馆|新馆|老馆)(?=$|:|(?:开放|营业|参观)(?:时间|时段|须知))/.exec(text)?.[1];
+}
+
+function differentOpeningBusiness(title: string, name: string): boolean {
+  // 酒店/餐厅可以把附近地标写进店名；这个包含关系不代表营业时段属于地标。
+  return /博物馆|博物院|纪念馆|美术馆|公园|景区|大学|(?:塔|寺|庙|古城|古镇|草原|海滩|山|历史风貌区)$/.test(name)
+    && !/酒店|宾馆|旅馆|饭店|餐厅|餐馆|民宿|客栈/.test(name)
+    && /酒店|宾馆|旅馆|饭店|餐厅|餐馆|民宿|客栈|Hotel_Review|Hotels?\b/i.test(title);
+}
+
 export function mentionsOpeningPlace(text: string, name: string, city: string): boolean {
   const source = nameKey(text);
   if (placeNames(name, city).some((alias) => source.includes(alias))) return true;
@@ -54,6 +85,7 @@ export function sameOpeningPlace(left: string, right: string, city?: string): bo
 /** 标题或摘要可以用母馆名、已知别名和常见简称召回，取到正文后再确认归属。 */
 export function matchesOpeningCandidate(title: string, snippet: string, name: string, city: string): boolean {
   const text = `${title}\n${snippet}`;
+  if (openingLocationConflict(text, city) || differentOpeningBusiness(title, name)) return false;
   if (mentionsOpeningPlace(text, name, city)) return true;
   const base = qualifiedPlace(name)?.base ?? QUALIFIER.exec(name.normalize("NFKC"))?.[1] ?? name;
   if (base !== name && (mentionsOpeningPlace(title, base, city)
@@ -100,8 +132,22 @@ export function openingCampusLabel(line: string, name: string, city: string): st
 
 /** 母馆页面的馆区别直接限定事实，切到其他馆区后停止沿用目标馆区。 */
 export function scopeOpeningCampus(title: string, body: string, name: string, city: string): { text: string; campus?: string } | undefined {
+  if (openingLocationConflict(`${title}\n${body}`, city) || differentOpeningBusiness(title, name)) return undefined;
   const qualified = qualifiedPlace(name);
-  if (!qualified) return { text: body };
+  if (!qualified) {
+    let active = true, found = false;
+    const selected: string[] = [];
+    for (const line of body.split(/[。！？；;\n]/)) {
+      const label = openingVenueLabel(line);
+      if (label) {
+        found = true;
+        const base = label.replace(/\((?:主馆|本馆)\)$/, "");
+        active = /^(?:主馆|本馆)$/.test(label) || sameOpeningPlace(base, name, city);
+      }
+      if (active) selected.push(line);
+    }
+    return !found ? { text: body } : selected.length ? { text: selected.join("\n") } : undefined;
+  }
   const { base, campus } = qualified;
   const hasParent = mentionsOpeningPlace(`${title}\n${body}`, base, city);
   let active = mentionsOpeningPlace(title, name, city) && !/[、与及和]/.test(title);

@@ -15,6 +15,8 @@ class Element {
   readonly tagName: string;
   constructor(tagName = "div") { this.tagName = tagName; }
   appendChild(child: Element) { this.children.push(child); return child; }
+  append(...elements: Element[]) { this.children.push(...elements); }
+  addEventListener() {}
   setAttribute(name: string, value: string) { this.attributes[name] = value; }
   get text(): string { return [this.textContent, ...this.children.map((child) => child.text)].join("\n"); }
   find(tag: string): Element[] { return [...(this.tagName === tag ? [this] : []), ...this.children.flatMap((child) => child.find(tag))]; }
@@ -49,7 +51,9 @@ test("行程上方按需修订、待确认、建议和餐饮分组，高分不�
   ctx.appendPlanQuality(root, -1);
   assert.match(root.text, /全程 2 项需修订、2 项待确认/);
   for (const issue of [...quality.issues, ...quality.meal_notes]) assert.ok(root.text.includes(issue.message));
-  const groups = root.find("details");
+  const [panel, ...groups] = root.find("details");
+  assert.equal(panel?.open, false);
+  assert.match(panel?.children[0]?.textContent ?? "", /2 项需修订 \/ 2 项待确认/);
   assert.deepEqual(groups.map((group) => group.children[0]!.textContent), ["需修订 · 2 项", "待确认 · 2 项", "行程建议 · 1 项", "餐饮参考 · 1 项"]);
   assert.deepEqual(groups.map((group) => group.open), [true, true, false, false]);
   assert.match(root.text, /第 2 天 · 2026-11-15 · 天坛/);
@@ -71,6 +75,8 @@ test("单日面板只显示当天、相关跨日和全程问题；换日期不�
 test("条目提醒按日期和稳定 ID 关联，缺少 ID 不误贴全日问题", () => {
   const ctx = harness(quality), body = new Element();
   ctx.appendItemQuality(body, { id: "b" }, 2);
+  assert.equal(body.find("details")[0]?.open, false);
+  assert.equal(body.find("summary")[0]?.textContent, "待确认 · 2 项");
   assert.match(body.text, /待确认：天坛开放时间未核实/);
   assert.match(body.text, /跨日交通尚未核验/);
   const otherDay = new Element(); ctx.appendItemQuality(otherDay, { id: "b" }, 1);
@@ -85,12 +91,25 @@ test("无报告、清空问题和切换行程时均明确更新状态，问题�
   ctx.currentItinerary.quality = { status: "ok", issues: [], meal_notes: [] };
   const valid = new Element(); ctx.appendPlanQuality(valid, -1);
   assert.match(valid.text, /未发现质量问题/);
-  assert.equal(valid.find("details").length, 0);
+  const details = valid.find("details");
+  assert.equal(details.length, 1);
+  assert.match(details[0]?.children[0]?.textContent ?? "", /暂无待处理项/);
   const malicious = "<img src=x onerror=alert(1)>";
   ctx.currentItinerary.quality = { issues: [{ kind: "pending", message: malicious }] };
   const textOnly = new Element(); ctx.appendPlanQuality(textOnly, -1);
   assert.ok(textOnly.text.includes(malicious));
   assert.equal(textOnly.find("img").length, 0);
+});
+
+test("查询受阻显示真实待确认字段，顺带时长和健康检索未发现公告不制造额外提醒", () => {
+  const ctx = harness({ issues: [] }), deferred = new Element();
+  ctx.appendItemQuality(deferred, { id: "a", opening_lookup: { pending: ["hours", "closure"], supported: [], attempted: false, notices: "not_requested" } }, 1);
+  assert.equal(deferred.find("summary")[0]?.textContent, "待确认 · 2 项");
+  assert.match(deferred.text, /因来源受阻暂缓查询/);
+  assert.match(deferred.text, /开放时间、闭馆日/);
+  const optional = new Element();
+  ctx.appendItemQuality(optional, { id: "a", opening_lookup: { pending: ["visit_duration", "notices"], supported: ["hours"], attempted: true, notices: "searched_no_match" } }, 1);
+  assert.equal(optional.children.length, 0);
 });
 
 test("必去目标在行程上方显示实际安排、预留和覆盖依据，地点核验与其他确认事项分开", () => {
@@ -106,7 +125,7 @@ test("必去目标在行程上方显示实际安排、预留和覆盖依据，�
   assert.match(root.text, /大石雕：已预留，待保存游览/);
   assert.match(root.text, /待定公园：待识别.*地点身份待核验/);
   assert.match(root.text, /不代表开放时间、预约和路线全部确认/);
-  assert.equal(root.find("details")[0]!.open, true);
+  assert.equal(root.find("details")[1]!.open, true);
 });
 
 test("没有详细时间时也展示全部日期的基础安排，已查未知与日内达标分别展示", () => {
@@ -122,4 +141,53 @@ test("没有详细时间时也展示全部日期的基础安排，已查未知�
   assert.match(root.text, /2026-11-10：甲园.*可行性已查.*时间路线待排.*闭馆规则待确认/);
   assert.match(root.text, /2026-11-11：乙园.*可行性需修改.*当天已核验闭馆/);
   assert.match(root.text, /草稿不算完成/); assert.match(root.text, /详细时间尚待安排/);
+});
+
+test("聊天先展示可打开的日程，原报告和分组工具问题分别折叠", () => {
+  const source = html.slice(html.indexOf("    function savedTravelReply("), html.indexOf("    function renderHistory("));
+  const toolLog = html.slice(html.indexOf("    function toolProblem("), html.indexOf("    /**\n     * 思考计时行"));
+  const context = createContext({ document: { createElement: (tag: string) => new Element(tag) } });
+  new Script(source + toolLog).runInContext(context);
+  const content = new Element();
+  const card = Object.assign(new Element(), { querySelector: () => content });
+  card.appendChild(content);
+  const validation = context.toolProblem("get_place_visit_info", '[tool-result type=error chars=10]\n{"error":"[VISIT_INFO_FIELDS_INVALID] ticket"}');
+  context.appendToolProblem(card, validation);
+  context.appendToolProblem(card, validation);
+  context.appendToolProblem(card, context.toolProblem("get_place_visit_info", "「九龙壁」的参观信息搜索失败（验证码）"));
+  assert.equal(context.toolProblem("get_place_visit_info", "该事项已有结论，本次未联网"), null);
+  const reply = "本轮操作遇到问题\n\n已保存「大同三日游」v9，3 天 / 17 项。strict 未通过。\n\n完整性: 有效3/3天\n\n[行程文件](/plans/大同三日游.json) · [质量报告](/plans/大同三日游.quality.md)\n\n# 大同三日游";
+  context.renderAssistantReply(card, reply);
+  assert.match(content.children[0]?.text ?? "", /大同三日游.*\n.*已安排 3 \/ 3 天 · 待修订/s);
+  assert.deepEqual(content.find("button").map((button) => button.textContent), ["查看行程", "质量检查"]);
+  const [report, log] = card.find("details");
+  assert.equal(report?.open, false);
+  assert.equal(log?.open, false);
+  assert.match(report?.text ?? "", /原始报告与执行说明/);
+  assert.match(log?.text ?? "", /工具记录 · 3 次遇到问题/);
+  assert.match(log?.text ?? "", /参数未通过 · get_place_visit_info ×2/);
+  assert.match(log?.text ?? "", /资料查询受阻 · get_place_visit_info/);
+});
+
+test("已经保存的午餐候选在折叠时仍保留按天入口，交付卡片可打开餐厅推荐", () => {
+  const ctx = harness(null);
+  const day = { items: [{ type: "meal", subtype: "lunch" }, { type: "meal", subtype: "lunch" }, { type: "meal", subtype: "dinner" }] };
+  const group = ctx.dayMealGroup(day, false);
+  assert.equal(group.details.open, false);
+  assert.equal(group.details.find("summary")[0].textContent, "餐厅推荐 · 午餐 2 家 · 晚餐 1 家");
+  assert.equal(ctx.dayMealGroup(day, true).details.open, true);
+  assert.equal(ctx.dayMealGroup({ items: [] }, false), undefined);
+
+  const replySource = html.slice(html.indexOf("    function savedTravelReply("), html.indexOf("    function renderHistory("));
+  const events: unknown[] = [];
+  const replyContext = createContext({ document: { createElement: (tag: string) => new Element(tag), dispatchEvent: (event: unknown) => events.push(event) },
+    CustomEvent: function (type: string, init: unknown) { return { type, init }; } });
+  new Script(replySource).runInContext(replyContext);
+  const content = new Element();
+  const card = Object.assign(new Element(), { querySelector: () => content });
+  replyContext.renderAssistantReply(card, "已保存「北京三日游（新行程）」v6，3 天 / 39 项。strict 通过。\n\n完整性: 有效3/3天\n\n[行程文件](/plans/北京.json) · [质量报告](/plans/北京.quality.md)\n\n- --:-- · 午餐 · 午间小馆");
+  const button = content.find("button").find(b => b.textContent === "餐厅推荐");
+  assert.ok(button);
+  (button as Element & { onclick: () => void }).onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), [{ type: "minicode:open-delivery", init: { detail: { title: "北京三日游（新行程）", section: "meals" } } }]);
 });

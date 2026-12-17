@@ -23,7 +23,8 @@ import { convertPoint } from "../tools/coordinates.ts";
 import type { ItinerarySnapshot } from "../tools/tool.ts";
 import { updateTravelStateFromSnapshot } from "../core/travel-state.ts";
 import { Session } from "../core/session.ts";
-import { ChatAgent, describeTurnError, type BudgetExhaustedDecision } from "../agent/agent.ts";
+import { describeTurnError, type BudgetExhaustedDecision } from "../agent/agent.ts";
+import { createTravelAgent } from "../agent/travel-agent.ts";
 import { composeSystemPrompt, readWorkspaceRules } from "../agent/prompt.ts";
 import { createProvider, createProviderFromProfile } from "../llm/factory.ts";
 import type { AppConfig } from "../config/config.ts";
@@ -80,7 +81,7 @@ export interface RunningWebServer {
 
 /**
  * Web 版：单页聊天界面 + SSE 流式输出 + 工具事件展示 + 权限确认。
- * 复用 CLI 的全部装配（config/provider/tools/runtime/persist），零运行时依赖。
+ * 复用 CLI 的全部装配（config/provider/tools/runtime/persist），使用 Ajv 校验工具参数。
  */
 export async function startWebServer(options: WebServerOptions = {}): Promise<RunningWebServer> {
   if (options.auth === false) return startSingleUserWebServer(options);
@@ -96,7 +97,17 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
   };
   setAmapKey(config.amapApiKey);
 
-  let travelMode = false;
+  const travelMode = true;
+
+  function sessionPlan(session: Session) {
+    const state = session.travelState;
+    const plan = state?.itinerary;
+    if (!plan) return;
+    const firstDate = state.brief?.title === plan.title ? state.brief.startDate ?? plan.outline?.[0]?.date : plan.outline?.[0]?.date;
+    const firstDay = plan.daySummaries?.find((day) => firstDate ? day.date === firstDate : day.day === 1);
+    if (firstDay?.materialized !== true) return;
+    return { title: plan.title, revision: plan.revision, itineraryId: plan.itineraryId };
+  }
 
   /** 会话工作区：会话指定 > 装配默认（rootDir） */
   function workspaceOf(session: Session): string {
@@ -111,24 +122,25 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
       customPrompt: config.systemPrompt,
       tastePreferences: config.tastePreferences,
       rulesContent: readWorkspaceRules(workspace),
-    });
+    }) + "\n\n【旅行规划入口】自由描述和【旅行需求单】都从同一旅行对话提交。结合已知会话需求，只在无法确定目的地或天数（也可由起止日期确定）时，简短追问缺失项。信息足够时直接保存需求并开始规划。人数、预算和其他偏好未给出时沿用旅行默认，以实际估算或待确认为准。用户补充的是当前行程时继续处理该行程。";
   }
 
-  let provider = options.providerOverride ?? createProvider({ config, systemPrompt: buildSystemPrompt(new Session()) });
+  const provider = options.providerOverride ?? createProvider({ config, systemPrompt: buildSystemPrompt(new Session()) });
   // 多模型配置：每个会话可独立选择（models.json，首次从旧单模型配置迁移）
   const profileStore = new ModelProfileStore(join(rootDir, ".minicode", "models.json"));
   let modelsFile = await profileStore.loadWithSeed(config);
   let profiles: readonly ModelProfile[] = modelsFile.profiles;
   let defaultProfileId: string | undefined = modelsFile.defaultProfile;
-  /** profile + 提示词 → Provider 缓存（模式切换换 key，配置修改清空） */
+  /** profile + 提示词 → Provider 缓存 */
   const providerCache = new Map<string, ChatProvider>();
 
   /** 会话 → Provider：会话选了模型用对应 profile，否则默认 profile / 旧配置回退 */
-  function sessionProvider(session: Session): ChatProvider {
+  function sessionProvider(session: Session, promptOverride?: string): ChatProvider {
+    if (options.providerOverride) return options.providerOverride;
     const profile = profiles.find((p) => p.id === (session.modelProfile ?? defaultProfileId));
-    if (profile === undefined) return provider;
-    // 缓存键 = 完整系统提示词（工作区/规则/日期/模式任一变化都会自然切换）
-    const systemPrompt = buildSystemPrompt(session);
+    if (profile === undefined) return promptOverride === undefined ? provider : createProvider({ config, systemPrompt: promptOverride });
+    // 缓存键包含完整系统提示词，工作区、规则和日期变化都会切换。
+    const systemPrompt = promptOverride ?? buildSystemPrompt(session);
     const key = `${profile.id}|${systemPrompt}`;
     let cached = providerCache.get(key);
     if (cached === undefined) {
@@ -140,7 +152,7 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
 
   function registerSessionAgent(session: Session): void {
     session.setTravelMode(travelMode);
-    runtime.registerAgent(session.id, new ChatAgent(session, sessionProvider(session), registry, rootDir));
+    runtime.registerAgent(session.id, createTravelAgent({ session, plannerProvider: sessionProvider(session), modifierProvider: prompt => sessionProvider(session, prompt), tools: registry, workspace: rootDir, config }));
     registeredSessions.add(session.id);
   }
 
@@ -148,7 +160,7 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
     return profiles.map((p) => ({ ...p, apiKey: maskSecret(p.apiKey) }));
   }
 
-  const registry = createDefaultRegistry({ writeRoot: rootDir, workspace: rootDir });
+  const registry = createDefaultRegistry({ writeRoot: rootDir, workspace: rootDir, search: config });
   const store = new JsonFileSessionStore(join(rootDir, ".minicode", "sessions"));
   const photoCache = new PhotoCache(join(rootDir, ".minicode", "photo-cache.json"));
   const routeCache = new RouteCache(join(rootDir, ".minicode", "route-cache.json"));
@@ -349,7 +361,13 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
         return sessionService.persist(agent.session);
       },
       onEvent: (sessionId, event) => {
-        write(sessionId, { type: event.type, name: event.name, arguments: event.arguments, error: event.error, output: event.output?.slice(0, 200) });
+        const visitSourceWarning = event.name === "get_place_visit_info" && event.output?.split("\n").find((line) => /参观信息搜索失败|开放信息查询受阻/.test(line));
+        write(sessionId, { type: event.type, agent_role: event.agent_role, name: event.name, arguments: event.arguments, error: event.error, output: visitSourceWarning || event.output?.slice(0, 200) });
+        if (event.type === "tool_end" && event.name === "save_itinerary") {
+          const session = runtime.getAgent(sessionId)?.session;
+          const plan = session && sessionPlan(session);
+          if (plan) write(sessionId, { type: "plan_update", plan });
+        }
       },
       onPermission: (sessionId, request) => requestPermission(sessionId, request),
       onTurnStart: (sessionId) => {
@@ -388,22 +406,8 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
     };
   }
 
-  let runtime = new AgentRuntime(buildRuntimeOptions());
+  const runtime = new AgentRuntime(buildRuntimeOptions());
   registerSessionAgent(currentSession);
-
-  /** 模式切换后重建 Provider/Runtime（系统提示词在 Provider 里），保留所有会话历史 */
-  function rebuildRuntime(): void {
-    const sessions = [...registeredSessions]
-      .map((id) => runtime.getAgent(id)?.session)
-      .filter((session): session is Session => session !== undefined);
-    provider = options.providerOverride ?? createProvider({ config, systemPrompt: buildSystemPrompt(currentSession) });
-    runtime = new AgentRuntime(buildRuntimeOptions());
-    for (const session of sessions) {
-      session.setTravelMode(travelMode);
-      runtime.registerAgent(session.id, new ChatAgent(session, sessionProvider(session), registry, rootDir));
-    }
-    if (sessions.length === 0) registerSessionAgent(currentSession);
-  }
 
   function newSession(): void {
     currentSession = new Session();
@@ -579,11 +583,15 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
       stateJson(res, {
+        id: currentSession.id,
+        plan: sessionPlan(currentSession),
         provider: provider.name,
         tools: registry.size,
         title: currentSession.title,
         busy: streams.has(currentSession.id),
         travelMode,
+        travelAgentMode: config.travelAgentMode ?? "dual",
+        agentExecutions: currentSession.agentExecutions,
         modelProfile: currentSession.modelProfile ?? defaultProfileId ?? null,
         workspace: workspaceOf(currentSession),
         approvalMode: approvalModeOf(currentSession.id),
@@ -1104,18 +1112,11 @@ async function startSingleUserWebServer(options: WebServerOptions): Promise<Runn
     }
     if (req.method === "POST" && url.pathname === "/api/mode") {
       const body = await readJsonBody(req);
-      if (typeof body.travel !== "boolean") {
+      if (body.travel !== true) {
         res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ error: "travel 需要布尔值" }));
+        res.end(JSON.stringify({ error: "Web 工作台为旅行规划入口" }));
         return;
       }
-      if (streams.size > 0) {
-        res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ error: "有会话正在执行，稍后再切换模式" }));
-        return;
-      }
-      travelMode = body.travel;
-      rebuildRuntime();
       stateJson(res, { travelMode });
       return;
     }

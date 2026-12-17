@@ -1,11 +1,16 @@
 {
   "name": "minicode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "demo": "node scripts/demo.mjs",
+    "benchmark": "node scripts/benchmark.mjs",
     "chat": "node src/cli/chat.ts",
     "web": "node src/web/main.ts",
+    "search:up": "node scripts/searxng-service.mjs up",
+    "search:down": "node scripts/searxng-service.mjs down",
+    "search:status": "node scripts/searxng-service.mjs status",
     "eval": "node src/eval/main.ts",
     "eval:live": "node src/eval/main.ts --live",
     "eval:world": "node src/eval/main.ts --live --world eval/worlds/xian-3d.json",

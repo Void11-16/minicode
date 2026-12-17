@@ -2,7 +2,8 @@ import { createExecutionBudget, executionInputLimit } from "../core/execution-bu
 import * as readline from "node:readline";
 import { join } from "node:path";
 import { Session } from "../core/session.ts";
-import { ChatAgent, type AgentEvent } from "../agent/agent.ts";
+import type { ChatAgent, AgentEvent } from "../agent/agent.ts";
+import { createTravelAgent } from "../agent/travel-agent.ts";
 import { composeSystemPrompt, readWorkspaceRules } from "../agent/prompt.ts";
 import { createProvider, createProviderFromProfile } from "../llm/factory.ts";
 import type { ChatProvider } from "../llm/provider.ts";
@@ -121,10 +122,10 @@ export class CliApp {
   }
 
   /** 会话 → Provider：会话选了模型用对应配置，否则默认配置 / 旧单模型配置回退 */
-  providerForSession(session: Session): ChatProvider {
+  providerForSession(session: Session, promptOverride?: string): ChatProvider {
     const profile = this.profiles.find((p) => p.id === (session.modelProfile ?? this.defaultProfileId));
-    if (profile === undefined) return this.provider;
-    return createProviderFromProfile(profile, this.systemPromptFor(session));
+    if (profile === undefined) return promptOverride === undefined ? this.provider : createProvider({ config: this.config, systemPrompt: promptOverride });
+    return createProviderFromProfile(profile, promptOverride ?? this.systemPromptFor(session));
   }
 
   /** 新增/更新模型配置（models.json 与 Web 共享）；当前会话若受影响立即换 Provider */
@@ -159,9 +160,11 @@ export class CliApp {
 
   /** /config 变更后重建 provider 与当前 agent（保留会话历史） */
   applyConfig(next: AppConfig): void {
+    const searchChanged = this.config.searxngUrl !== next.searxngUrl || this.config.searxngEngines !== next.searxngEngines;
     this.config = next;
     // 运行中修改 amap_key 立即生效（工具读全局客户端）
     setAmapKey(next.amapApiKey);
+    if (searchChanged) this.registry = createDefaultRegistry({ search: next });
     const currentSession = this.currentAgent().session;
     this.rebuildRuntime(currentSession);
   }
@@ -169,7 +172,7 @@ export class CliApp {
   switchSession(session: Session): ChatAgent {
     this.currentSessionId = session.id;
     session.setTravelMode(this.travelMode);
-    const agent = new ChatAgent(session, this.providerForSession(session), this.registry, process.cwd());
+    const agent = createTravelAgent({ session, plannerProvider: this.providerForSession(session), modifierProvider: prompt => this.providerForSession(session, prompt), tools: this.registry, workspace: process.cwd(), config: this.config });
     this.runtime.registerAgent(session.id, agent);
     return agent;
   }
@@ -236,7 +239,7 @@ export class CliApp {
       },
     });
     currentSession.setTravelMode(this.travelMode);
-    const agent = new ChatAgent(currentSession, this.providerForSession(currentSession), this.registry, process.cwd());
+    const agent = createTravelAgent({ session: currentSession, plannerProvider: this.providerForSession(currentSession), modifierProvider: prompt => this.providerForSession(currentSession, prompt), tools: this.registry, workspace: process.cwd(), config: this.config });
     this.runtime.registerAgent(this.currentSessionId, agent);
   }
 
@@ -246,7 +249,7 @@ export class CliApp {
     this.profiles = [...modelsFile.profiles];
     this.defaultProfileId = modelsFile.defaultProfile;
     setAmapKey(this.config.amapApiKey);
-    this.registry = createDefaultRegistry();
+    this.registry = createDefaultRegistry({ search: this.config });
     const initialSession = new Session();
     this.rebuildRuntime(initialSession);
     this.switchSession(initialSession);

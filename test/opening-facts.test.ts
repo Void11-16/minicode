@@ -25,7 +25,7 @@ async function fixture(t: TestContext) {
 }
 
 test("开放、闭馆、最后入场和临时公告分别入库，并按星期/日期选择时段", () => {
-  const facts = extractOpeningFacts(city, name, [source("周二至周日09:00-17:00；周一闭馆，国家法定节假日除外；16:30停止入馆；2026-11-05临时闭馆")], ["hours", "closure", "last_admission", "notices"]);
+  const facts = extractOpeningFacts(city, name, [source("开放时间：周二至周日09:00-17:00；周一闭馆，国家法定节假日除外；16:30停止入馆；2026-11-05临时闭馆")], ["hours", "closure", "last_admission", "notices"]);
   assert.ok(facts.every((f) => f.status === "verified"));
   const hours = facts.find((f) => f.field === "hours"), closure = facts.find((f) => f.field === "closure");
   assert.equal(openingHoursFor(hours, "2026-11-04", facts.find((f) => f.field === "last_admission"))!.last_admission, "16:30");
@@ -46,25 +46,27 @@ test("全天开放与表演场次分开，24:00只允许作为开放结束，不
   assert.throws(() => parseItinerary({ title: "错误时刻", days: [{ items: [{ ...item(), time: "24:00" }] }] }), /HH:MM/);
 });
 
-test("含糊时段待确认，同级来源按更早闭园选择，来源级别优先", () => {
+test("含糊时段待确认，同级来源矛盾保留候选而不伪装解决，来源级别优先", () => {
   for (const text of ["夏季09:00-18:00，冬季09:00-17:00", "2026年冬季09:00-17:00", "09:00-17:00 08:30-20:00"]) {
     const hours = extractOpeningFacts(city, name, [source(text)], ["hours"]).find((f) => f.field === "hours")!;
     assert.equal(hours.status, "needs_confirmation", text); assert.equal(openingHoursFor(hours), undefined);
   }
   const earlierUrl = "https://museum.example/other";
-  const selected = extractOpeningFacts(city, name, [source("09:00-18:00"), source("10:00-17:00", { url: earlierUrl })], ["hours"])[0]!;
-  assert.equal(openingHoursFor(selected)?.opens, "10:00");
-  assert.equal(openingHoursFor(selected)?.closes, "17:00");
-  assert.equal(selected.sources[0]?.url, earlierUrl);
-  const preferred = extractOpeningFacts(city, name, [source("09:00-18:00"), source("09:00-17:00", { kind: "platform", url: "https://platform.example/page" })], ["hours"]);
+  const selected = extractOpeningFacts(city, name, [source("开放时间09:00-18:00"), source("开放时间10:00-17:00", { url: earlierUrl })], ["hours"])[0]!;
+  assert.equal(selected.status, "conflicting");
+  assert.equal(openingHoursFor(selected), undefined);
+  assert.equal(selected.alternatives?.length, 2);
+  assert.ok(selected.sources.some((citation) => citation.url === earlierUrl));
+  const preferred = extractOpeningFacts(city, name, [source("开放时间09:00-18:00"), source("开放时间09:00-17:00", { kind: "platform", url: "https://platform.example/page" })], ["hours"]);
   assert.equal(openingHoursFor(preferred[0])!.closes, "18:00");
 });
 
-test("日期适用的两条时段重叠时保存较早闭园，并按跨午夜的实际时刻比较", () => {
-  const [overlap] = extractOpeningFacts(city, name, [source("每天开放时间10:00-21:30。周六至周日10:00-22:00")], ["hours"]);
+test("同源日期时段保留已知窗口，不同来源跨午夜分歧不能自动宣告核实", () => {
+  const [overlap] = extractOpeningFacts(city, name, [source("开放时间：每天10:00-21:30。周六至周日10:00-22:00")], ["hours"]);
   assert.equal(openingHoursFor(overlap, "2026-11-07")?.closes, "21:30");
-  const [overnight] = extractOpeningFacts(city, name, [source("20:00-02:00"), source("20:00-23:00", { url: "https://museum.example/other" })], ["hours"]);
-  assert.equal(openingHoursFor(overnight)?.closes, "23:00");
+  const [overnight] = extractOpeningFacts(city, name, [source("营业时间20:00-02:00"), source("营业时间20:00-23:00", { url: "https://museum.example/other" })], ["hours"]);
+  assert.equal(overnight?.status, "conflicting");
+  assert.equal(openingHoursFor(overnight), undefined);
 });
 
 test("带完整日期的时段只用于适用日期，不能覆盖成全年规则", () => {
@@ -78,7 +80,7 @@ test("否定、历史与条件化入场时间不冒充通用规则；工作日�
     const facts = extractOpeningFacts(city, name, [source(snippet)], ["hours", "last_admission"]);
     assert.equal(facts.some((f) => f.status === "verified"), false, snippet);
   }
-  const facts = extractOpeningFacts(city, name, [source("工作日09:00-17:00；周六、周日10:00-18:00")], ["hours"]);
+  const facts = extractOpeningFacts(city, name, [source("开放时间\n工作日09:00-17:00；周六、周日10:00-18:00")], ["hours"]);
   assert.equal(openingHoursFor(facts[0], "2026-11-04")!.opens, "09:00");
   assert.equal(openingHoursFor(facts[0], "2026-11-08")!.opens, "10:00");
   const discontinuous = extractOpeningFacts(city, name, [source("2026-11-04、2026-11-06开放09:00-17:00")], ["hours"]);
@@ -87,7 +89,7 @@ test("否定、历史与条件化入场时间不冒充通用规则；工作日�
 
 test("简称统一到已选POI，网页事实保存后不被缺字段的高德结果清空", async (t) => {
   const f = await fixture(t); let queries = 0;
-  const provider: PlaceSearchProvider = { name: "fixture", search: async (query) => { queries++; assert.match(query, /江西省博物馆/); return [source("09:00-17:00；周一闭馆；16:30停止入馆")]; } };
+  const provider: PlaceSearchProvider = { name: "fixture", search: async (query) => { queries++; assert.match(query, /江西省博物馆/); return [source("开放时间09:00-17:00；周一闭馆；16:30停止入馆")]; } };
   const tool = createVisitInfoTool((async () => { throw new Error("不应追加网络请求"); }) as typeof fetch, provider);
   await tool.execute({ place: "江西博物馆", city }, f.ctx);
   await f.evidence.observePlaces("search_attractions", city, `${name} | 坐标 28.7059,115.8818 | 评分 4.9`, "amap");
@@ -166,7 +168,7 @@ test("带日期的闭馆时刻不能误判全天停业，条件不适用时清�
 
 test("来源返回、字段提取与最终保留分开计量，HTTP成功不冒充事实成功", async (t) => {
   const f = await fixture(t), diagnostics = new ToolDiagnostics();
-  const provider: PlaceSearchProvider = { name: "fixture", search: async () => [source("09:00-17:00；周一闭馆；16:30停止入馆")] };
+  const provider: PlaceSearchProvider = { name: "fixture", search: async () => [source("开放时间09:00-17:00；周一闭馆；16:30停止入馆")] };
   const registry = new ToolRegistry(f.root).register(createVisitInfoTool((async () => new Response("")) as typeof fetch, provider)).register(f.save);
   const run = async (name: string, args: object, round: number) => diagnostics.run({ id: `call-${round}`, name, arguments: JSON.stringify(args) }, round, async () => ({ output: await registry.execute(name, JSON.stringify(args), f.ctx) }));
   await run("get_place_visit_info", { place: name, city }, 1);

@@ -130,7 +130,7 @@ test("完整 runner 使用真实 Agent 和本地模型接口，保存快照/请�
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const address = server.address(); if (!address || typeof address === "string") throw new Error("未监听");
-  await writeFile(join(root, ".minicode/config.json"), JSON.stringify({ provider: "openai", llmApiKey: "local", llmBaseUrl: `http://127.0.0.1:${address.port}/v1`, llmModel: "world-test" }));
+  await writeFile(join(root, ".minicode/config.json"), JSON.stringify({ provider: "openai", travelAgentMode: "single", llmApiKey: "local", llmBaseUrl: `http://127.0.0.1:${address.port}/v1`, llmModel: "world-test" }));
   const options = { rootDir: root, suitePath: worldPath, suite, cases: suite.cases, runId: "frozen-integration", caseIds: [], tags: [], worldPath };
   const manifest = await runNewLiveSuite(options); const attempt = manifest.cases[0]!.attempts[0]!;
   assert.equal(manifest.external_data?.cache, "cold"); assert.equal(attempt.telemetry.completion_retries, 0);

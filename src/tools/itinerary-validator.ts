@@ -1,4 +1,4 @@
-import { checkRequirements, mainVisitCount, validTravelDate, violatesForbiddenVisit } from "./travel-requirements.ts";
+import { checkRequirements, mainVisitCount, plannedDayNumber, requirementsForDay, violatesForbiddenVisit } from "./travel-requirements.ts";
 import { normalizeStayReferences, compatibleStay } from "./stay-policy.ts";
 import { routeQueryHint } from "./route-request.ts";
 import { alignRouteContext } from "./itinerary-route-context.ts";
@@ -458,14 +458,17 @@ function validateItem(item: ItineraryItem, dayNumber: number, weekday: string | 
     issues.push(issue("P2", "missing-meal-subtype", `${item.name} 缺少 meal subtype`, dayNumber, item.id, true));
   }
   if (item.type === "visit" && item.opening_hours === undefined) {
-    issues.push(issue("P2", "missing-opening-hours", `${item.name} 缺少开放时间`, dayNumber, item.id));
+    const reason = item.opening_lookup ? ({ supported: "本次未取得适用时段", partial: "只取得部分资料", conflicting: "来源规则不一致", blocked: "来源访问受阻", unreadable: "正文暂不可读", no_relevant_source: "未找到相关来源", unresolved: "未取得可采用时段" }[item.opening_lookup.outcome]) : "尚无可用资料";
+    issues.push(issue("P2", "missing-opening-hours", `${item.name} 缺少开放时间（${reason}）；保留安排，出发前确认`, dayNumber, item.id));
   }
   if (item.opening_hours !== undefined && item.time !== undefined && outsideOpeningHours(item, item.opening_hours)) {
+    const partial = item.opening_hours.coverage === "partial" && (!item.opening_hours.last_admission || timeToMinutes(item.time) <= timeToMinutes(item.opening_hours.last_admission));
     issues.push(
       issue(
-        "P1",
-        "outside-opening-hours",
-        `${item.name} 的完整停留时段不在 ${item.opening_hours.opens}-${item.opening_hours.closes} 内`,
+        partial ? "P2" : "P1",
+        partial ? "opening-window-unconfirmed" : "outside-opening-hours",
+        partial ? `${item.name} 当前仅核实部分开放窗口，本次停留时段待确认；不据此认定其他时间关闭`
+          : `${item.name} 的完整停留时段不在 ${item.opening_hours.opens}-${item.opening_hours.closes} 内`,
         dayNumber,
         item.id,
         meal,
@@ -969,13 +972,8 @@ function explicitRequirementIssues(plan: Itinerary): QualityIssue[] {
   const requirements = constraints?.requirements;
   if (!requirements) return [];
   // 日期覆盖与固定住宿由 deliveryIssues 检查；这里复用评测的其余硬约束。
-  const { dates, fixed_stay: _fixedStay, ...checks } = requirements;
-  const plannedDay = (date: string | undefined, index: number): number => {
-    if (validTravelDate(constraints.start_date) && validTravelDate(date)) return (Date.parse(date) - Date.parse(constraints.start_date)) / 86_400_000 + 1;
-    const slot = date === undefined ? -1 : (dates ?? plan.outline?.map((day) => day.date) ?? []).indexOf(date);
-    return slot === -1 ? index + 1 : slot + 1;
-  };
-  const issues = checkRequirements(plan, checks, { partial: true, plannedDay }).flatMap((check): QualityIssue[] => check.passed ? [] :
+  const { dates: _dates, fixed_stay: _fixedStay, ...checks } = requirements;
+  const issues = checkRequirements(plan, checks, { partial: true }).flatMap((check): QualityIssue[] => check.passed ? [] :
     [{ ...issue("P1", check.code, check.message, check.day), kind: "error" }]);
   for (const [index, day] of (plan.outline ?? []).entries()) {
     const actual = plan.days.findIndex((entry) => entry.date === day.date) + 1;
@@ -986,9 +984,11 @@ function explicitRequirementIssues(plan: Itinerary): QualityIssue[] {
     for (const name of requirements.forbidden_visits ?? []) {
       if (violatesForbiddenVisit(day.visits, name, constraints.destination)) add("forbidden-visit", `禁去景点「${name}」仍出现在游览安排中`);
     }
-    if (requirements.max_visits_per_day !== undefined) {
+    const dayNumber = plannedDayNumber(plan, day.date, index);
+    const visitLimit = requirementsForDay(requirements, dayNumber).max_visits_per_day;
+    if (visitLimit !== undefined) {
       const count = mainVisitCount(day.visits);
-      if (count > requirements.max_visits_per_day) add("daily-visit-limit", `第 ${plannedDay(day.date, index)} 天游览 ${count} 个主景点，上限 ${requirements.max_visits_per_day}`);
+      if (count > visitLimit) add("daily-visit-limit", `第 ${dayNumber} 天游览 ${count} 个主景点，上限 ${visitLimit}`);
     }
   }
   return issues;
@@ -1009,6 +1009,7 @@ function deliveryIssues(itinerary: Itinerary): QualityIssue[] {
   itinerary.days.forEach((day, index) => {
     const number = index + 1;
     const [availableStart, availableEnd] = availableDayWindow(day);
+    const requested = requirementsForDay(constraints.requirements, plannedDayNumber(itinerary, day.date, index));
     const role = day.day_type ?? "full";
     const expectedDays = constraints.expected_days ?? expectedDaysFromTitle(itinerary.title) ?? itinerary.days.length;
     const isFirst = constraints.start_date === undefined ? number === 1 : day.date === constraints.start_date;
@@ -1016,7 +1017,7 @@ function deliveryIssues(itinerary: Itinerary): QualityIssue[] {
     if ((role === "arrival" && !isFirst) || (role === "departure" && !isLast)) issues.push(issue("P1", "invalid-day-role", "抵达日只能是首日，离开日只能是实际末日", number));
     if (role === "transfer" && !day.items.some((item) => item.type === "transport" && item.time !== undefined && itemEndMinutes(item) !== undefined)) issues.push(issue("P1", "missing-transfer-activity", "转场日需要实际交通时间块，不能只有日期类型", number));
     if ((role === "arrival" || role === "transfer" || role === "departure" && !constraints.return_last_day)
-      && day.available_start === undefined && day.available_end === undefined) issues.push(issue("P1", "missing-day-window", "非完整游玩日需要明确可用时间，不能只改日期类型规避检查", number));
+      && day.available_start === undefined && day.available_end === undefined && requested.start === undefined && requested.end === undefined) issues.push(issue("P1", "missing-day-window", "非完整游玩日需要明确可用时间，不能只改日期类型规避检查", number));
     if (role === "departure" && !hasTimedDeparture(day)) {
       const hasVisit = day.items.some((item) => item.type === "visit" && item.time && itemEndMinutes(item) !== undefined);
       issues.push({ ...issue(hasVisit ? "P2" : "P1", "departure-transport-pending", "请确认返程站点、班次及到站交通，按实际信息留足进站时间", number), kind: "pending" });
@@ -1027,18 +1028,15 @@ function deliveryIssues(itinerary: Itinerary): QualityIssue[] {
     const remote = day.items.some((item) => item.type === "visit") && isRemoteDayTravel(day.items.filter((item) => item.type === "transport"));
     const starts = coreTimed.map((item) => timeToMinutes(item.time!));
     const ends = coreTimed.flatMap((item) => itemEndMinutes(item) === undefined ? [] : [itemEndMinutes(item)!]);
-    const plannedIndex = validTravelDate(constraints.start_date) && validTravelDate(day.date)
-      ? (Date.parse(day.date) - Date.parse(constraints.start_date)) / 86_400_000 + 1
-      : (day.date && itinerary.outline ? itinerary.outline.findIndex((slot) => slot.date === day.date) + 1 : number) || number;
-    const requested = [constraints.requirements?.daily_window, constraints.requirements?.day_windows?.find((window) => window.day === plannedIndex)].filter((window) => window !== undefined);
-    const requiredStart = Math.max(availableStart, constraints.day_start === undefined ? availableStart : timeToMinutes(constraints.day_start), ...requested.map((window) => timeToMinutes(window.start)));
-    const requiredEnd = Math.min(availableEnd, constraints.day_end === undefined ? availableEnd : timeToMinutes(constraints.day_end), ...requested.map((window) => timeToMinutes(window.end)));
-    if (role !== "departure" && requiredStart < requiredEnd) {
-      const window = requiredEnd - requiredStart;
-      const startLevel = starts.length === 0 ? "P1" : dayBoundarySeverity(Math.min(...starts) - requiredStart, window);
-      const endLevel = ends.length === 0 ? "P1" : dayBoundarySeverity(requiredEnd - Math.max(...ends), window);
-      if (constraints.day_start !== undefined && startLevel) issues.push(issue(startLevel, "incomplete-day-start", `当天开始晚于参考 ${formatClock(requiredStart)}${startLevel === "P2" ? "；节奏提示，不扣分、不阻断" : "，缺口超过参考窗口的25%或没有有效活动，请确认是否缺少安排"}`, number));
-      if (!remote && constraints.day_end !== undefined && endLevel) issues.push(issue(endLevel, "incomplete-day-end", `当天结束早于参考 ${formatClock(requiredEnd)}${endLevel === "P2" ? "；允许提前返店，节奏提示不扣分、不阻断" : "，缺口超过参考窗口的25%或没有有效活动，请确认是否缺少安排"}`, number));
+    const referenceStart = Math.max(availableStart, timeToMinutes(requested.start ?? constraints.day_start ?? "00:00"));
+    const preferredEnd = requested.end ?? constraints.day_end;
+    const referenceEnd = preferredEnd === undefined ? availableEnd : Math.min(availableEnd, timeToMinutes(preferredEnd));
+    if (role !== "departure" && referenceStart < referenceEnd) {
+      const window = referenceEnd - referenceStart;
+      const startLevel = starts.length === 0 ? "P1" : dayBoundarySeverity(Math.min(...starts) - referenceStart, window);
+      const endLevel = ends.length === 0 ? "P1" : dayBoundarySeverity(referenceEnd - Math.max(...ends), window);
+      if (constraints.day_start !== undefined && requested.start === undefined && day.available_start === undefined && startLevel) issues.push(issue(startLevel, "incomplete-day-start", `当天开始晚于参考 ${formatClock(referenceStart)}${startLevel === "P2" ? "；节奏提示，不扣分、不阻断" : "，缺口超过参考窗口的25%或没有有效活动，请确认是否缺少安排"}`, number));
+      if (!remote && constraints.day_end !== undefined && requested.end === undefined && day.available_end === undefined && requested.allow_early_finish !== true && endLevel) issues.push(issue(endLevel, "incomplete-day-end", `当天结束早于参考 ${formatClock(referenceEnd)}${endLevel === "P2" ? "；允许提前返店，节奏提示不扣分、不阻断" : "，缺口超过参考窗口的25%或没有有效活动，请确认是否缺少安排"}`, number));
     }
     for (const item of timed) {
       const start = timeToMinutes(item.time!), end = itemEndMinutes(item) ?? start;

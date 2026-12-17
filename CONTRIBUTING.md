@@ -16,7 +16,7 @@ npm run chat  # CLI
 npm run web   # Web，默认 http://localhost:3000
 ```
 
-应用本身零运行时依赖；`npm ci` 安装的是 lint、类型检查和测试所需的开发依赖。
+运行时使用 Ajv 验证参数。`npm ci` 也会安装 lint、类型检查和测试所需的开发依赖。
 
 ## 提交改动
 

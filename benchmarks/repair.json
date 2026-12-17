@@ -1,0 +1,410 @@
+[
+  {
+    "case_id": "beijing-1d-late-arrival",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 5
+    }
+  },
+  {
+    "case_id": "beijing-1d-late-arrival",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 5
+    }
+  },
+  {
+    "case_id": "hangzhou-2d-family",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 39746,
+    "seed_passed": false,
+    "tokens": 217464,
+    "calls": 37,
+    "errors": 4,
+    "yuan": 0.2477222,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 7
+    }
+  },
+  {
+    "case_id": "hangzhou-2d-family",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 37859,
+    "seed_passed": false,
+    "tokens": 233996,
+    "calls": 26,
+    "errors": 5,
+    "yuan": 0.191744,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 7
+    }
+  },
+  {
+    "case_id": "suzhou-3d-senior",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 7
+    }
+  },
+  {
+    "case_id": "suzhou-3d-senior",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 7
+    }
+  },
+  {
+    "case_id": "shanghai-2d-low-budget",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 6
+    }
+  },
+  {
+    "case_id": "shanghai-2d-low-budget",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 6
+    }
+  },
+  {
+    "case_id": "chengdu-3d-vegetarian",
+    "variant": "fresh-context",
+    "passed": false,
+    "preserved": true,
+    "duration_ms": 48154,
+    "seed_passed": false,
+    "tokens": 395519,
+    "calls": 36,
+    "errors": 0,
+    "yuan": 0.332321,
+    "issues": {
+      "P0": 0,
+      "P1": 3,
+      "P2": 9
+    }
+  },
+  {
+    "case_id": "chengdu-3d-vegetarian",
+    "variant": "repair-agent",
+    "passed": false,
+    "preserved": true,
+    "duration_ms": 45697,
+    "seed_passed": false,
+    "tokens": 233055,
+    "calls": 42,
+    "errors": 6,
+    "yuan": 0.288372,
+    "issues": {
+      "P0": 0,
+      "P1": 3,
+      "P2": 9
+    }
+  },
+  {
+    "case_id": "xian-3d-monday-closure",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 11
+    }
+  },
+  {
+    "case_id": "xian-3d-monday-closure",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 11
+    }
+  },
+  {
+    "case_id": "quzhou-2d-arrival-departure",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 4
+    }
+  },
+  {
+    "case_id": "quzhou-2d-arrival-departure",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 4
+    }
+  },
+  {
+    "case_id": "nanjing-3d-fixed-hotel",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 14
+    }
+  },
+  {
+    "case_id": "nanjing-3d-fixed-hotel",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 14
+    }
+  },
+  {
+    "case_id": "chifeng-5d-remote-mix",
+    "variant": "fresh-context",
+    "passed": false,
+    "preserved": true,
+    "duration_ms": 54700,
+    "seed_passed": false,
+    "tokens": 395480,
+    "calls": 40,
+    "errors": 7,
+    "yuan": 0.3176652,
+    "issues": {
+      "P0": 0,
+      "P1": 10,
+      "P2": 15
+    }
+  },
+  {
+    "case_id": "chifeng-5d-remote-mix",
+    "variant": "repair-agent",
+    "passed": false,
+    "preserved": true,
+    "duration_ms": 48155,
+    "seed_passed": false,
+    "tokens": 263676,
+    "calls": 55,
+    "errors": 11,
+    "yuan": 0.30932519999999997,
+    "issues": {
+      "P0": 0,
+      "P1": 9,
+      "P2": 15
+    }
+  },
+  {
+    "case_id": "xiamen-2d-weather-backup",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 9
+    }
+  },
+  {
+    "case_id": "xiamen-2d-weather-backup",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 9
+    }
+  },
+  {
+    "case_id": "guangzhou-2d-accessible",
+    "variant": "fresh-context",
+    "passed": false,
+    "preserved": true,
+    "duration_ms": 28597,
+    "seed_passed": false,
+    "tokens": 242597,
+    "calls": 18,
+    "errors": 11,
+    "yuan": 0.17916379999999998,
+    "issues": {
+      "P0": 0,
+      "P1": 1,
+      "P2": 5
+    }
+  },
+  {
+    "case_id": "guangzhou-2d-accessible",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 12603,
+    "seed_passed": false,
+    "tokens": 74033,
+    "calls": 12,
+    "errors": 6,
+    "yuan": 0.08746939999999999,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 7
+    }
+  },
+  {
+    "case_id": "fuzhou-4d-slow-exclusions",
+    "variant": "repair-agent",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 6
+    }
+  },
+  {
+    "case_id": "fuzhou-4d-slow-exclusions",
+    "variant": "fresh-context",
+    "passed": true,
+    "preserved": true,
+    "duration_ms": 0,
+    "seed_passed": true,
+    "tokens": 0,
+    "calls": 0,
+    "errors": 0,
+    "yuan": 0,
+    "issues": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 6
+    }
+  }
+]

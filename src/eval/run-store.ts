@@ -25,6 +25,7 @@ export interface EvalModelInfo {
 }
 
 export interface EvalPromptInfo {
+  readonly agent_mode?: "dual" | "single";
   readonly version: string;
   readonly static_sha256: string;
   readonly custom_sha256: string;
@@ -147,6 +148,7 @@ export interface EvalRunManifest {
   };
   readonly model: EvalModelInfo;
   readonly prompt: {
+    readonly agent_mode?: "dual" | "single";
     readonly version: string;
     readonly static_sha256: string;
     readonly custom_sha256: string;

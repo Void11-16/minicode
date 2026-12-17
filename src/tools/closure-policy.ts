@@ -1,7 +1,7 @@
 import { otherOpeningSubject } from "./opening-schedule.ts";
 
 /** 升级时废弃旧提取规则生成的“已核验”缓存和行程标记。 */
-export const CLOSURE_POLICY_VERSION = 5;
+export const CLOSURE_POLICY_VERSION = 6;
 
 export interface ClosureSource {
   readonly url?: string;
@@ -19,7 +19,7 @@ export function extractClosure(name: string, sources: readonly ClosureSource[], 
   const ordinary = statements.map((line) => line.replace(holidayPattern, "").replace(/[（(]\s*[)）]/g, ""));
   const conditional = ordinary.some((line) => /(?:闭馆|休馆|闭店|不开放|无休|每周七天|(?:周|星期)[一二三四五六日天]).{0,30}(?:除外|例外|节假日|法定假日)|(?:除外|例外|节假日|法定假日).{0,30}(?:闭馆|休馆|闭店|不开放)|并非|不是|并不|不再|不闭馆|不休馆|正常开放|照常开放|非每?周|取消|曾经|此前|原定|原为|旧公告|改为|调整/.test(line));
   const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-  const found = ordinary.flatMap((line) => [...line.matchAll(/(?:每周|逢周|星期|周)([一二三四五六日天])\s*(?:例行|全天|正常)?(?:休馆|闭馆|闭店|不开放)/g)]
+  const found = ordinary.flatMap((line) => [...line.matchAll(/(?:每周|逢周|星期|周)([一二三四五六日天])\s*(?:(?:及|和|、)除夕)?\s*(?:例行|全天|正常)?(?:休馆|闭馆|闭店|不开放)/g)]
     .map((m) => weekdays[Math.min(6, "一二三四五六日天".indexOf(m[1]!))]!));
   // “全年开放”只说明季节范围，不说明每周七天开放。
   const noClosure = statements.some((line) => /全年无休|无固定闭馆日|每周七天(?:均|都)?开放/.test(line));

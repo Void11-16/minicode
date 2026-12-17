@@ -49,7 +49,7 @@ test("参观默认字段按类型选择；字段次序和重复不改变语义",
 
 test("参观一次查齐请求字段并顺带提取时长，不为可选时长追加来源请求", async () => {
   let requests = 0;
-  const provider: PlaceSearchProvider = { name: "fixture", search: async () => { requests++; return [source("每天09:00-17:00；周一闭馆；16:30停止入园；建议游玩2小时")]; } };
+  const provider: PlaceSearchProvider = { name: "fixture", search: async () => { requests++; return [source("开放时间：每天09:00-17:00；周一闭馆；16:30停止入园；建议游玩2小时")]; } };
   const tool = createVisitInfoTool(async () => { throw new Error("不应继续读取页面或搜索引擎"); }, provider);
   const output = await tool.execute({ place, city, fields: ["hours", "closure"] });
   assert.equal(requests, 1); assert.match(output, /hours: verified/); assert.match(output, /closure: verified/);

@@ -228,3 +228,22 @@ test("工具预算评估: 达到硬上限后不可追加", async () => {
   assert.equal(assessment.canContinue, false);
   assert.equal(assessment.suggestedAdditionalRounds, 0);
 });
+
+test("续期需要改善行程或获得相关证据，改写备注不会延长", async () => {
+  const root = await tempRoot();
+  const plans = join(root, "plans"), file = join(plans, "杭州一日游.json");
+  await mkdir(plans, { recursive: true });
+  await writeFile(file, JSON.stringify(PLAN));
+  const session = new Session();
+  saveHistory(session, file);
+  const context = options(root, session);
+  const before = await assessToolBudget(context);
+  assert.equal(before.repair.canImprove, true);
+  const renamed = structuredClone(PLAN);
+  renamed.days[0]!.items[1]!.note = "重写旧备注";
+  await writeFile(file, JSON.stringify(renamed));
+  const after = await assessToolBudget({ ...context, previousProgress: before.progress });
+  assert.notEqual(after.fingerprint, before.fingerprint);
+  assert.equal(after.repair.canImprove, false);
+  assert.match(after.repair.summary, /未改善已保存行程/);
+});

@@ -1,0 +1,9 @@
+name: minicode-search
+services:
+  searxng:
+    image: searxng/searxng@sha256:5b72d7ef63a3d214c2a690016ecf53a17f1ab7f02dcc4a1de1669837d9340fc9
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18888:8080"
+    volumes:
+      - ../../.minicode/searxng/settings.yml:/etc/searxng/settings.yml:ro

@@ -2,12 +2,12 @@ import { externalNow } from "../core/external-environment.ts";
 import { createHash } from "node:crypto";
 import { extractClosure, type ClosureSource } from "./closure-policy.ts";
 import type { ItineraryOpeningHours } from "./itinerary-schema.ts";
-import { declaredOpeningAlias, mentionsOpeningPlace, sameOpeningPlace, scopeOpeningCampus } from "./opening-place.ts";
+import { declaredOpeningAlias, mentionsOpeningPlace, openingVenueLabel, sameOpeningPlace, scopeOpeningCampus } from "./opening-place.ts";
 import { WEEKDAYS, clock as time, calendarDate as date, recurringScope, splitRecurringSections, scopeKey, hasScope, scopeApplies, validScope, otherOpeningSubject, type TimeRule, type AdmissionRule, type OpeningScope } from "./opening-schedule.ts";
 export type { TimeRule } from "./opening-schedule.ts";
 export { mentionsOpeningPlace } from "./opening-place.ts";
 
-export const OPENING_POLICY_VERSION = 11;
+export const OPENING_POLICY_VERSION = 14;
 export const OPENING_FIELDS = ["hours", "closure", "last_admission", "sessions", "notices"] as const;
 export type OpeningField = typeof OPENING_FIELDS[number];
 export type OpeningStatus = "verified" | "not_found" | "conflicting" | "needs_confirmation";
@@ -27,12 +27,25 @@ export interface OpeningValues {
   sessions: readonly OpeningSession[];
   notices: { readonly closed_dates: readonly string[]; readonly closed_ranges: readonly { start: string; end?: string }[] };
 }
-export interface OpeningCitation { readonly title: string; readonly url?: string; readonly quote: string; readonly kind: SourceKind; readonly observed_at: number; readonly content_kind?: "snippet" | "page"; readonly published_at?: number }
+export interface OpeningCitation { readonly title: string; readonly url?: string; readonly quote: string; readonly kind: SourceKind; readonly observed_at: number; readonly content_kind?: "snippet" | "page"; readonly published_at?: number; readonly subject_quote?: string }
 export type OpeningFact = { [K in OpeningField]: {
   readonly id: string; readonly policy_version: number; readonly city: string; readonly name: string; readonly place_id?: string;
   readonly field: K; readonly status: OpeningStatus; readonly value?: OpeningValues[K]; readonly sources: readonly OpeningCitation[]; readonly observed_at: number;
+  /** 来源声明的开放规则与明确只描述局部时段的规则分开；未知时间不推断关闭。 */
+  readonly coverage?: "source_declared" | "partial" | "unknown";
+  readonly alternatives?: readonly { readonly value: OpeningValues[K]; readonly sources: readonly OpeningCitation[] }[];
 } }[OpeningField];
 export { WEEKDAYS } from "./opening-schedule.ts";
+
+function factCoverage(field: OpeningField, citations: readonly OpeningCitation[], status: OpeningStatus): NonNullable<OpeningFact["coverage"]> {
+  if (status !== "verified") return "unknown";
+  if (citations.every((source) => source.kind === "amap" || source.kind === "osm")) return "source_declared";
+  if (field !== "hours") return "partial";
+  const quote = citations.map((source) => source.quote).join("\n");
+  // “开放时间：上午9–12点”仍是明确的开放规则；仅凭“上午”不能降级为未知。
+  if (/(?:部分|局部)(?:开放)?时段|已知(?:的)?(?:部分)?(?:开放)?时段/.test(quote)) return "partial";
+  return "source_declared";
+}
 
 export function requestedOpeningFields(args: Record<string, unknown>): OpeningField[] {
   if (Array.isArray(args.fields)) {
@@ -43,7 +56,7 @@ export function requestedOpeningFields(args: Record<string, unknown>): OpeningFi
   return ["hours", ...(/博物|纪念馆|美术馆/.test(name) ? ["closure" as const] : []), ...(/喷泉|演出|剧场|灯光秀/.test(name) ? ["sessions" as const] : [])].sort() as OpeningField[];
 }
 
-function normalized(text: string): string { return text.replace(/：/g, ":").replace(/([\u4e00-\u9fff]{2,3})省(?=博物(?:馆|院))/g, "$1"); }
+function normalized(text: string): string { return text.replace(/：/g, ":").replace(/(\d{1,2})\s*:\s*([0-5]\d)/g, "$1:$2").replace(/([\u4e00-\u9fff]{2,3})省(?=博物(?:馆|院))/g, "$1"); }
 const KNOWN_OFFICIAL_HOSTS = new Set([
   "dpm.org.cn", "www.dpm.org.cn", "chnmuseum.cn", "www.chnmuseum.cn",
   "hhhtbwg.cn", "www.hhhtbwg.cn", "81-china.com", "www.81-china.com",
@@ -57,13 +70,13 @@ function hostOf(source: OpeningSource): string | undefined {
 
 /** 官方场馆域名不一定是 .gov.cn；标题和常见馆方域名都要参与分级。 */
 export function sourceKind(source: OpeningSource): SourceKind {
+  if (isUntrustedDocument(source)) return "search";
   if (source.kind) return source.kind;
   const host = hostOf(source);
   if (host === undefined) return "search";
   if (host.endsWith(".gov.cn")) return "government";
   if (KNOWN_OFFICIAL_HOSTS.has(host)) return "official";
   if (host.endsWith(".ctrip.com") && /\/sight\//.test(new URL(source.url!).pathname)) return "platform";
-  if (/官网|官方网站|官方站/.test(source.title)) return "official";
   if (/(?:museum|bwg|bowuguan|dpm|chnmuseum|81-china|cntwg)/i.test(host) && !/(?:zhidao|baike|wenku|baijiahao)/.test(host)) return "official";
   return "search";
 }
@@ -72,9 +85,14 @@ export function sourcePriority(fact: OpeningFact): number {
 }
 
 const WEAK_SOURCE_HOST = /(?:^|\.)(?:zhidao\.baidu\.com|baijiahao\.baidu\.com|sohu\.com|qq\.com|163\.com|douyin\.com|meipian\.cn|jianshu\.com|xiaohongshu\.com|bendibao\.com|bjnews\.com\.cn)$/i;
+function isUntrustedDocument(source: Pick<OpeningSource, "url">): boolean {
+  const host = hostOf({ ...source, title: "", snippet: "" });
+  return host !== undefined && /(?:^|\.)(?:wenku\.baidu\.com|zhidao\.baidu\.com|baike\.baidu\.com|baike\.so\.com)$/i.test(host);
+}
 
 /** 只按域名和显式分级判断；新闻/问答/聚合页不能在没有正文时冒充可靠事实。 */
 export function isWeakOpeningSource(source: OpeningSource): boolean {
+  if (isUntrustedDocument(source)) return true;
   if (source.kind === "official" || source.kind === "government") return false;
   const host = hostOf(source);
   return host !== undefined && WEAK_SOURCE_HOST.test(host);
@@ -117,6 +135,58 @@ const CLOCK_VALUE = "(?<!\\d)\\d{1,2}:[0-5]\\d(?!\\d)";
 const CLOCK_PAIRS = new RegExp(`(${CLOCK_LABEL})\\s*:?\\s*(${CLOCK_VALUE})|(${CLOCK_VALUE})\\s*(${CLOCK_LABEL})`, "g");
 const OPEN_CLOCK_LABEL = new RegExp(`^${OPEN_LABEL}`);
 const ADMISSION_CLOCK_LABEL = new RegExp(`^${ADMISSION_LABEL}`);
+const VISIT_HOURS_LABEL = /(?:对外开放|开放|营业|参观|游览|开馆|开园)(?:时间|时段)/;
+const VISIT_HOURS_HEADING = /(?:开放时间|参观时间|营业时间|开闭馆时间)\s*:?\s*$/;
+const SCHEDULE_HEADING = /(?:时间|时段|安排|说明|须知|指南)\s*:?\s*$/;
+const OTHER_TIME_LABEL = /(?:系统|预约|订票|售票|票务|放票|客服|咨询|热线|停车|接驳|通行|登记|讲解|服务内容)[\p{Script=Han}]{0,8}(?:时间|时段|时刻|开放|营业)/u;
+const TIME_RANGE = /(\d{1,2}:[0-5]\d)\s*[-—~至到]\s*(\d{1,2}:[0-5]\d)/g;
+const TIME_CLAUSE_BOUNDARY = new RegExp(`[，,（(](?=(?=[^，,（）()]*?(?:\\d{1,2}:|全天|24\\s*小时))[^\\d，,（）()]{0,28}?(?:${OTHER_TIME_LABEL.source}|${VISIT_HOURS_LABEL.source}))`, "u");
+const ALL_DAY_HOURS = /24\s*小时(?:营业|开放)|全天(?:对外)?(?:开放|营业)|(?:开放|营业)时间\s*:?\s*全天(?:24\s*小时)?/;
+const VENUE_SUBJECT = /^(?:本馆|本院|我馆|我院|全馆|全院|全园|本园|本景区|场馆|馆区|景点|场地)$/;
+
+function splitOperationalClauses(text: string): string[] {
+  // 有些网页把参观时段和系统时段写进同一行；先拆出有自己标签的分句。
+  return text.split(/[。！？；;\n｡]/).flatMap((line) => line.split(TIME_CLAUSE_BOUNDARY));
+}
+
+function scheduleLabel(text: string): string {
+  return text.replace(/周末(?:及|和|、)(?:国家)?(?:法定)?节假日/g, "周末")
+    .replace(/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?|\d{1,2}月\d{1,2}日?|\b\d{1,2}\.\d{1,2}\b/g, "")
+    .replace(/^((?:周|星期)[一二三四五六日天](?:[、，,](?:周|星期)[一二三四五六日天])*)\s*[（(][^)）]+[)）]\s*$/, "$1")
+    .replace(/(?:每|逢)?(?:周|星期)[一二三四五六日天](?:\s*(?:至|到|[-–—])\s*(?:周|星期)?[一二三四五六日天])?/g, "")
+    .replace(/(?:全年|每日|每天|每年|每周|每逢|工作日|周末|旺季|淡季|夏季|冬季|暑期|次年|来年|上午|下午|从|自|起|至|到)|[\s、，,:（）()—–~－-]/g, "");
+}
+
+/** 区间须绑定场馆开放标签、场馆主语或明确的开放表头。 */
+function visitRanges(sentence: string, timetable: boolean, isVenue: (text: string) => boolean) {
+  const matches = [...sentence.matchAll(TIME_RANGE)];
+  let visit = false;
+  return matches.map((match, index) => {
+    const previous = matches[index - 1];
+    const start = previous ? previous.index + previous[0].length : 0;
+    const end = match.index + match[0].length;
+    const before = sentence.slice(start, match.index);
+    const after = sentence.slice(end, matches[index + 1]?.index);
+    const postfix = /^\s*(?:对外)?(?:开放|营业)(?=$|[，,。；;（）()\s])/.exec(after)?.[0];
+    const label = VISIT_HOURS_LABEL.exec(before);
+    const head = scheduleLabel(before);
+    const isOther = OTHER_TIME_LABEL.test(before) || /(?:为|是)(?:观展|参观|游览|客流)高峰/.test(after);
+    const serviceVenue = /^(.+?)\s*服务时间\s*:?\s*$/.exec(before)?.[1]?.trim();
+    const subject = label && scheduleLabel(before.slice(0, label.index));
+    const qualifier = label && scheduleLabel(before.slice(label.index + label[0].length));
+    const explicitlyLabeled = label && (!subject || isVenue(subject)) && /^(?:为|调整为)?$/.test(qualifier ?? "");
+    // 以紧邻该区间的标签为准。纯时刻表行可继承明确的开放表头。
+    visit = !isOther && (Boolean(explicitlyLabeled)
+      || Boolean(serviceVenue && isVenue(serviceVenue))
+      || /^(?:为)?(?:开放|开馆|开园|营业)$/.test(head)
+      || (!head && Boolean(postfix))
+      || Boolean(head && isVenue(head))
+      || (!head && (timetable || Boolean(previous && visit))));
+    const opens = time(match[1]!), closes = time(match[2]!);
+    const quote = sentence.slice(start, matches[index + 1] ? end + (postfix?.length ?? 0) : sentence.length).trim();
+    return { visit, isOther, quote, rule: opens && closes && opens !== "24:00" && opens !== closes ? { opens, closes } : undefined };
+  });
+}
 
 /** 同一个时刻只配一个标签。票务页常用“09:00 开馆时间 16:30 停止入馆”。 */
 function labeledClocks(sentence: string): { namedOpen?: string; namedClose?: string; admission?: string } {
@@ -187,39 +257,71 @@ export function extractOpeningFacts(city: string, name: string, sources: readonl
     const limitedNotice = /\d{4}\s*年.{0,12}(?:局部开放|部分开放)|近期.{0,8}(?:展馆|展厅).{0,8}(?:对外)?开放/.test(title);
     const ambiguous = new Set<OpeningField>();
     const undatedSpecial = new Set<OpeningField>();
-    // 预约分时说明可能内嵌季节日期，必须在拆分季节前排除。
-    const operationalText = expandMonthlyAdmission(body).split(/[。！？；;\n｡]/).filter((s) =>
-      !/选择入馆时段|(?:售票|预约)(?:放票)?(?:时间|(?:入[馆园场])?时段)|停车场|停车费|(?:为|是)(?:观展|参观|游览|客流)高峰期/.test(s)).join("\n");
+    // 预约分时说明可能内嵌季节日期，必须在拆分季节前判断其用途。
+    const operationalText = splitOperationalClauses(expandMonthlyAdmission(body)).map((clause) => {
+      const ancillary = OTHER_TIME_LABEL.test(clause) && !VISIT_HOURS_LABEL.test(clause);
+      if (/选择入馆时段|(?:售票|预约)(?:放票)?(?:时间|(?:入[馆园场])?时段)|停车场|停车费|(?:为|是)(?:观展|参观|游览|客流)高峰期/.test(clause)
+        || ancillary) return ancillary && !/\d{1,2}:[0-5]\d/.test(clause) ? clause : "";
+      return splitRecurringSections(clause);
+    }).join("\n");
     // 先核对场馆，再拆字段分句，避免逗号后的“停止入馆”丢失主语。
-    const sentences = splitRecurringSections(operationalText).replace(/[，,](?=\s*(?:但|其中)?[^，,。；;\n]{2,28}(?:博物馆|博物院|纪念馆|街区)(?:开放时间|的开放时间|有参观时间|\s*\d{1,2}:))/g, "\n").split(/[\n]|(?=(?:简介|服务内容|游玩时间|景点地址|出行攻略|门票(?:价格)?)\s*:)/).map((s) => s.trim()).filter((s) => {
+    const sentences = operationalText.replace(/[，,](?=\s*(?:但|其中)?[^，,。；;\n]{2,28}(?:博物馆|博物院|纪念馆|街区)(?:开放时间|的开放时间|有参观时间|\s*\d{1,2}:))/g, "\n").split(/[\n]|(?=(?:简介|服务内容|游玩时间|景点地址|出行攻略|门票(?:价格)?)\s*:)/).map((s) => s.trim()).filter((s) => {
       if (!s || /^(?:简介|服务内容|游玩时间|景点地址|出行攻略|门票(?:价格)?)\s*:/.test(s)) return false;
-      if (/通行时间|交通路线|车程|地铁|公交|驾车|步行|热线/.test(s)) return false;
+      if (/通行时间|交通路线|车程|地铁|公交|驾车|步行|热线/.test(s) && !OTHER_TIME_LABEL.test(s)) return false;
       const label = /^(.{2,40}?(?:博物馆|博物院|纪念馆|美术馆|公园|景区))\s*:/.exec(s)?.[1];
       const matches = mentions(s);
       if (!matches && !scoped.campus && !mentions(title)) return false;
       const venueText = s.replace(/^((?:周|星期)[一二三四五六日天](?:[、，,](?:周|星期)[一二三四五六日天])*)\s*[（(][^)）]+[)）](?=\s*\d{1,2}:)/, "$1");
       const otherVenue = /[\u4e00-\u9fff]{2,24}(?:博物馆|博物院|纪念馆|美术馆)/.test(venueText) && !matches;
+      const abbreviatedHeading = /^(植物园|公园|景区)\s*开放时间\s*:?$/.exec(s)?.[1];
+      const matchingHeading = abbreviatedHeading && subject.endsWith(abbreviatedHeading) && sameOpeningPlace(title, subject, city);
       return (!label || sameOpeningPlace(label, subject, city) || aliases.includes(label))
-        && (!/服务时间/.test(s) || matches || /^(?:馆区|场馆|景点)?服务时间\s*:/.test(s))
-        && !otherVenue && !otherOpeningSubject(s, subject, city, aliases) && !(/它们|这些场馆|类似|参考其他/.test(s) && !matches);
+        && !otherVenue && (matchingHeading || !otherOpeningSubject(s, subject, city, aliases)) && !(/它们|这些场馆|类似|参考其他/.test(s) && !matches);
     }).flatMap((s) => /延时|试行|临时|[（(]除(?:国家)?(?:法定|国定)节?假日外[，,]\s*(?:周|星期)/.test(s)
       ? [s] : s.split(/[，,](?=\s*(?:周|星期|每周|开放|开馆|入馆|最后|最晚|《[^》]+》|\d{1,2}:[0-5]\d\s*(?:停止|截止)))/));
     const publishedAt = sourcePublishedAt(source);
-    const text = sentences.join("；"), citation: OpeningCitation = { title: source.title, url: source.url, quote: text, kind, observed_at: now, content_kind: source.content_kind, ...(publishedAt === undefined ? {} : { published_at: publishedAt }) };
+    const subjectQuote = scoped.text.split(/\n|。/).find((line) => openingVenueLabel(line) && (mentions(line) || scoped.campus))
+      ?? (mentions(source.title) ? source.title : undefined);
+    const text = sentences.join("；"), citation: OpeningCitation = { title: source.title, url: source.url, quote: text, kind, observed_at: now, content_kind: source.content_kind,
+      ...(subjectQuote ? { subject_quote: subjectQuote.slice(0, 500) } : {}), ...(publishedAt === undefined ? {} : { published_at: publishedAt }) };
     const hours: TimeRule[] = [], sessions: OpeningSession[] = [], admissions: AdmissionRule[] = [];
+    const hoursQuotes = new Set<string>();
     const extensions: { scope: OpeningScope; closes: string }[] = [];
     const tables = new Map<string, { scope: OpeningScope; opens: Set<string>; closes: Set<string> }>();
     let activeScope: OpeningScope = {}, unclearScope = false;
+    let scopeQuote: string | undefined;
+    const closureScopes: Pick<OpeningScope, "start_date" | "end_date">[] = [];
+    const structuredHours = kind === "amap" || kind === "osm";
+    let heading = VISIT_HOURS_LABEL.test(title) && !OTHER_TIME_LABEL.test(title) ? source.title : undefined;
+    let unclearHours = false;
+    const citeHours = (quote: string) => {
+      if (subjectQuote) hoursQuotes.add(subjectQuote);
+      if (heading) hoursQuotes.add(heading);
+      if (scopeQuote) hoursQuotes.add(scopeQuote);
+      hoursQuotes.add(quote);
+    };
+    const isVenue = (value: string) => VENUE_SUBJECT.test(value) || sameOpeningPlace(value, subject, city) || aliases.some((alias) => sameOpeningPlace(value, alias, city));
     for (const sentence of sentences) {
+      if (SCHEDULE_HEADING.test(sentence) && !/\d{1,2}:[0-5]\d/.test(sentence)) {
+        if (VISIT_HOURS_HEADING.test(sentence) && !OTHER_TIME_LABEL.test(sentence)) heading = sentence;
+        else if (!/^(?:开馆|开园|闭馆|闭园|停止|截止|最后|最晚)/.test(sentence)) {
+          heading = undefined; activeScope = {}; unclearScope = false; scopeQuote = undefined;
+          continue;
+        }
+      }
       const recurring = recurringScope(sentence);
-      if (recurring) { activeScope = recurring; unclearScope = false; }
+      if (recurring) { activeScope = recurring; unclearScope = false; scopeQuote = sentence.split(/\d{1,2}:[0-5]\d/, 1)[0]?.trim(); }
       else if (/^(?:旺季|淡季|夏季|冬季|暑期)/.test(sentence)
-        || (!/\d{4}[-年]/.test(sentence) && /\d{1,2}月\d{1,2}日?\s*(?:至|到|[-—~])/.test(sentence))) { activeScope = {}; unclearScope = true; }
-      const ranges = [...sentence.matchAll(/(\d{1,2}:[0-5]\d)\s*[-—~至到]\s*(\d{1,2}:[0-5]\d)/g)].flatMap((m) => {
-        const opens = time(m[1]!), closes = time(m[2]!); return opens && closes && opens !== "24:00" && opens !== closes ? [{ opens, closes }] : [];
-      });
+        || (!/\d{4}[-年]/.test(sentence) && /\d{1,2}月\d{1,2}日?\s*(?:至|到|[-—~])/.test(sentence))) { activeScope = {}; unclearScope = true; scopeQuote = undefined; }
+      const candidates = visitRanges(sentence, structuredHours || heading !== undefined, isVenue);
+      const ranges = candidates.flatMap((part) => part.rule ? [part.rule] : []);
       const { namedOpen, namedClose, admission } = labeledClocks(sentence);
+      const allDay = ALL_DAY_HOURS.exec(sentence);
+      const allDaySubject = allDay && scheduleLabel(sentence.slice(0, allDay.index));
+      const venueAllDay = allDay && (!allDaySubject || isVenue(allDaySubject));
+      const hasHours = venueAllDay || namedOpen || namedClose || candidates.some((part) => part.visit);
       const event = /场次|第[一二三四五六七八九十\d]+场|开演|喷泉|水幕电影|灯光秀|(?:演出|表演)\s*(?:开放)?\s*时间|喷放时间|各一场/.test(sentence);
+      if (!event && (allDay && !venueAllDay || candidates.some((part) => !part.isOther && (!part.visit || !part.rule)))) unclearHours = true;
       const conditional = /并非|不是|不再|曾经|此前|原定|原为|旧公告|淡季|旺季|冬季|夏季|暑期|节假日|\d{1,2}月\d{1,2}日/.test(sentence);
       if (event && (conditional || /\d{4}[-年]|(?:周|星期)[一二三四五六日天]/.test(sentence) || ranges.some((r) => r.closes === "24:00"))) ambiguous.add("sessions");
       else if (event) {
@@ -228,41 +330,56 @@ export function extractOpeningFacts(city: string, name: string, sources: readonl
       }
       const hasFullDate = /\d{4}(?:-\d{1,2}-\d{1,2}|年\d{1,2}月\d{1,2}日)/.test(sentence);
       const relativeSnippet = source.content_kind !== "page" && /(?:今日|明日|今天|明天|后天)\s*(?:已闭[馆园][;；，, ]*)?\s*\d{1,2}:/.test(sentence);
-      const hoursText = sentence.replace(/[（(]除(?:国家)?(?:法定|国定)节?假日外[，,]\s*(?:周|星期)[一二三四五六日天](?:休馆|闭馆)[)）]/g, "");
+      const hoursText = sentence.replace(/[（(]除(?:国家)?(?:法定|国定)节?假日外[，,]\s*(?:周|星期)[一二三四五六日天](?:休馆|闭馆)[)）]/g, "")
+        // “周末及法定节假日”明确给出了普通周末；仅提取可表达的周末部分。
+        .replace(/(周末)(?:及|和|、)(?:国家)?(?:法定)?节假日/g, "$1");
       const specialHours = /特殊营业时间/.test(sentence) && !hasFullDate;
       const unsupported = limitedNotice || relativeSnippet || specialHours || /非全天|不全天|并非|不是|不再|曾经|此前|原定|原为|旧公告/.test(sentence)
         || (!hasFullDate && /节假日|临时|调整(?!为|至)/.test(hoursText))
         || (!hasFullDate && !activeScope.start_month_day && (/淡季|旺季|冬季|夏季|暑期|\d{1,2}月\d{1,2}日|\d{1,2}日期间/.test(sentence) || unclearScope));
       if (unsupported) {
         const pending = specialHours ? undatedSpecial : ambiguous;
-        if (ranges.length || namedOpen || namedClose || /全天开放|全天营业|24\s*小时(?:开放|营业)/.test(sentence)) pending.add("hours");
+        if (hasHours) pending.add("hours");
         if (admission) pending.add("last_admission");
         continue;
       }
       const dates = [...sentence.matchAll(/\d{4}(?:-\d{1,2}-\d{1,2}|年\d{1,2}月\d{1,2}日)/g)].flatMap((m) => { const d = date(m[0]); return d ? [d] : []; });
       const weekdays = weekdaysBeforeTime(sentence);
-      if (dates.length > 2 || (dates.length === 2 && (!/至|到|—|~|\d\s*-\s*\d{4}/.test(sentence) || dates[0]! > dates[1]!))) { if (ranges.length) ambiguous.add("hours"); continue; }
+      if (dates.length > 2 || (dates.length === 2 && (!/至|到|—|~|\d\s*-\s*\d{4}/.test(sentence) || dates[0]! > dates[1]!))) { if (hasHours) ambiguous.add("hours"); continue; }
       const scope: OpeningScope = { ...(dates.length ? {} : activeScope), ...(weekdays ? { weekdays } : {}), ...(dates.length ? {
         ...(!/截至|截止/.test(sentence) ? { start_date: dates[0] } : {}),
         ...(!(dates.length === 1 && /起|开始|自|从/.test(sentence)) ? { end_date: dates.at(-1) } : {}),
       } : {}) };
-      if (!validScope(scope)) { if (ranges.length || namedOpen || namedClose) ambiguous.add("hours"); if (admission) ambiguous.add("last_admission"); continue; }
+      if (!validScope(scope)) { if (hasHours) ambiguous.add("hours"); if (admission) ambiguous.add("last_admission"); continue; }
       // 独立日期/星期表头约束后续行；闭馆公告中的日期和星期不能变成开放表头。
-      if (!/\d{1,2}:[0-5]\d|闭馆|闭园|暂停|停止|公告|发布/.test(sentence) && (dates.length || weekdays)) { activeScope = scope; unclearScope = false; }
-      if (hasFullDate && dates.length === 0) { activeScope = {}; unclearScope = true; if (ranges.length || namedOpen || namedClose) ambiguous.add("hours"); continue; }
+      const periodHeader = dates.length === 2 && /期间|将于|开放|时段/.test(sentence) && !/展览|展出|优惠|票价|暂停|停止|关闭/.test(sentence);
+      if (periodHeader || !/\d{1,2}:[0-5]\d|闭馆|闭园|暂停|停止|公告|发布/.test(sentence) && (dates.length || weekdays)) {
+        activeScope = scope; unclearScope = false; scopeQuote = sentence;
+      }
+      if (/(?:每周|逢周|星期|周)[一二三四五六日天]\s*(?:例行|全天|正常)?(?:休馆|闭馆|闭店|不开放)/.test(sentence)) {
+        closureScopes.push({ ...(scope.start_date ? { start_date: scope.start_date } : {}), ...(scope.end_date ? { end_date: scope.end_date } : {}) });
+      }
+      if (hasFullDate && dates.length === 0) { activeScope = {}; unclearScope = true; if (hasHours) ambiguous.add("hours"); continue; }
       if (admission) { const t = time(admission); if (t && t !== "24:00") admissions.push({ time: t, ...scope }); else ambiguous.add("last_admission"); }
       const extendedUntil = /延长开放至\s*(\d{1,2}:[0-5]\d)/.exec(sentence)?.[1];
       const extendedClose = extendedUntil && time(extendedUntil);
-      if (recurring && !weekdays && extendedClose) extensions.push({ scope, closes: extendedClose });
+      if (recurring && !weekdays && extendedClose) { extensions.push({ scope, closes: extendedClose }); citeHours(sentence); }
       if (!ranges.length && (namedOpen || namedClose)) {
         const key = scopeKey(scope), table = tables.get(key) ?? { scope, opens: new Set<string>(), closes: new Set<string>() };
         const opens = namedOpen && time(namedOpen), closes = namedClose && time(namedClose);
         if (opens && opens !== "24:00") table.opens.add(opens);
         if (closes) table.closes.add(closes);
         tables.set(key, table);
+        citeHours(sentence);
       }
-      if (/24\s*小时(?:营业|开放)|全天开放|全天营业|开放时间\s*:?\s*全天(?:24小时)?/.test(sentence)) hours.push({ opens: "00:00", closes: "24:00", ...scope });
-      else if (!event && !/(?:上午票|下午票|夜场票)\s*入园时间/.test(sentence)) hours.push(...ranges.map((r) => ({ ...r, ...scope })));
+      if (!event && venueAllDay) {
+        hours.push({ opens: "00:00", closes: "24:00", ...scope });
+        citeHours(sentence);
+      } else if (!event && !/(?:上午票|下午票|夜场票)\s*入园时间/.test(sentence)) {
+        for (const part of candidates) {
+          if (part.rule && part.visit) { hours.push({ ...part.rule, ...scope }); citeHours(part.quote); }
+        }
+      }
     }
     for (const table of tables.values()) {
       // 同一日期块中，明确“闭馆时间”优先于未标用途的区间终点。
@@ -299,21 +416,25 @@ export function extractOpeningFacts(city: string, name: string, sources: readonl
     }
     const submit = <K extends OpeningField>(field: K, value: OpeningValues[K]) => {
       if (ambiguous.has(field)) return;
-      if (traceable || kind === "osm") add(field, value, citation);
+      if (traceable || kind === "osm") add(field, value, field === "hours" ? { ...citation, quote: [...hoursQuotes].join("；") } : citation);
       else ambiguous.add(field);
     };
     const distinctHours = [...new Map(hours.map((r) => [JSON.stringify(r), r])).values()];
     const minutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3));
-    const overlaps = distinctHours.some((a, i) => distinctHours.slice(i + 1).some((b) => scopeKey(a) === scopeKey(b)
+    const overlaps = distinctHours.some((a, i) => distinctHours.slice(i + 1).some((b) => scopeKey({ ...a, weekdays: undefined }) === scopeKey({ ...b, weekdays: undefined })
+      && (a.weekdays ?? WEEKDAYS).some((day) => (b.weekdays ?? WEEKDAYS).includes(day))
       && Math.max(minutes(a.opens), minutes(b.opens)) < Math.min(minutes(a.closes), minutes(b.closes))));
     if (overlaps || distinctHours.length > 30) ambiguous.add("hours"); else if (distinctHours.length && !ambiguous.has("hours")) submit("hours", distinctHours);
+    if (!distinctHours.length && unclearHours) ambiguous.add("hours");
     if (sessions.length > 30) ambiguous.add("sessions"); else if (sessions.length) submit("sessions", [...new Map(sessions.map((r) => [JSON.stringify(r), r])).values()]);
     const distinctAdmissions = [...new Map(admissions.map((r) => [JSON.stringify(r), r])).values()];
     if (distinctAdmissions.length > 30 || distinctAdmissions.some((a, i) => distinctAdmissions.slice(i + 1).some((b) => scopeKey(a) === scopeKey(b) && a.time !== b.time))) ambiguous.add("last_admission");
     else if (distinctAdmissions.length) submit("last_admission", distinctAdmissions.length === 1 && !hasScope(distinctAdmissions[0]!) ? distinctAdmissions[0]!.time : distinctAdmissions);
     const closureText = sentences.filter((s) => !/调整为|恢复/.test(s) || /闭馆|休馆|无休/.test(s)).join("；");
     const closure = extractClosure(name, [{ ...source, title: name, snippet: closureText }], city, aliases);
-    if (closure.verified && !limitedNotice && validScope(source.closure_scope ?? {})) submit("closure", { closed_on: closure.closed_on, holiday_exception: closure.holiday_exception, ...source.closure_scope });
+    const closurePeriods = [...new Map(closureScopes.map((value) => [JSON.stringify(value), value])).values()];
+    const closureScope = source.closure_scope ?? closurePeriods[0];
+    if (closure.verified && !limitedNotice && closurePeriods.length <= 1 && validScope(closureScope ?? {})) submit("closure", { closed_on: closure.closed_on, holiday_exception: closure.holiday_exception, ...closureScope });
     else if (closure.mentioned) ambiguous.add("closure");
     const closedDates: string[] = [], closedRanges: { start: string; end?: string }[] = [];
     for (const sentence of sentences) {
@@ -349,14 +470,16 @@ export function extractOpeningFacts(city: string, name: string, sources: readonl
       best.sort((a, b) => closes(a.value) - closes(b.value));
     }
     const first = best[0]?.value;
-    const differs = field !== "hours" && best.some(({ value }) => first !== undefined && openingValuesConflict(field, first, value));
+    const differs = best.some(({ value }) => first !== undefined && openingValuesConflict(field, first, value));
     const unresolved = best.length === 0 && (uncertain.get(field)?.length ?? 0) > 0;
     const status: OpeningStatus = unresolved ? "needs_confirmation" : differs ? "conflicting" : best.length ? "verified" : "not_found";
     let value = status === "verified" ? first : undefined;
     if (value && field === "closure") value = { ...(value as OpeningValues["closure"]), holiday_exception: best.some((v) => (v.value as OpeningValues["closure"]).holiday_exception) };
     const citations = unresolved ? uncertain.get(field)! : best.filter((v) => status !== "verified" || field === "closure" || JSON.stringify(v.value) === JSON.stringify(value)).map((v) => v.citation);
     const id = openingFactId({ city, name, placeId, field, status, value, citations });
-    return { id, policy_version: OPENING_POLICY_VERSION, city, name, place_id: placeId, field, status, value, sources: citations, observed_at: now } as OpeningFact;
+    return { id, policy_version: OPENING_POLICY_VERSION, city, name, place_id: placeId, field, status, value, sources: citations, observed_at: now,
+      coverage: factCoverage(field, citations, status),
+      ...(differs ? { alternatives: best.slice(0, 8).map((candidate) => ({ value: candidate.value, sources: [candidate.citation] })) } : {}) } as OpeningFact;
   });
   return applyOpeningCoherence(facts, now);
 }
@@ -381,6 +504,7 @@ function withOpeningState(fact: OpeningFact, status: OpeningStatus): OpeningFact
     ...fact,
     status,
     value: undefined,
+    coverage: "unknown",
     id: openingFactId({ city: fact.city, name: fact.name, placeId: fact.place_id, field: fact.field, status, value: undefined, citations: fact.sources }),
   } as OpeningFact;
 }
@@ -395,6 +519,10 @@ function applyOpeningCoherence(facts: readonly OpeningFact[], now: number): Open
   const weak = (fact: OpeningFact): boolean => fact.sources.length > 0 && fact.sources.every((source) =>
     isWeakOpeningSource({ title: source.title, snippet: source.quote, url: source.url, kind: source.kind, content_kind: source.content_kind, ...(source.published_at === undefined ? {} : { published_at: source.published_at }) }));
   const staleCited = (fact: OpeningFact): boolean => fact.sources.length > 0 && fact.sources.every((source) => source.published_at !== undefined && source.published_at < staleBefore);
+
+  for (const fact of facts) if (fact.status === "verified" && fact.sources.length && fact.sources.every(isUntrustedDocument)) {
+    byField.set(fact.field, withOpeningState(fact, "needs_confirmation"));
+  }
 
   if (rawHours?.status === "verified" && rawHours.value) {
     const rules = rawHours.value as OpeningValues["hours"];
@@ -420,6 +548,22 @@ function applyOpeningCoherence(facts: readonly OpeningFact[], now: number): Open
 }
 
 function openingValuesConflict(field: OpeningField, a: OpeningValues[OpeningField], b: OpeningValues[OpeningField]): boolean {
+  if (field === "hours") {
+    const byDay = (value: OpeningValues[OpeningField]) => {
+      const slots = new Map<string, Set<string>>();
+      for (const rule of value as OpeningValues["hours"]) for (const weekday of rule.weekdays ?? WEEKDAYS) {
+        const key = `${scopeKey({ ...rule, weekdays: undefined })}:${weekday}`;
+        const times = slots.get(key) ?? new Set<string>();
+        times.add(`${rule.opens}-${rule.closes}`); slots.set(key, times);
+      }
+      return slots;
+    };
+    const right = byDay(b);
+    return [...byDay(a)].some(([key, times]) => {
+      const matching = right.get(key);
+      return matching !== undefined && (times.size !== matching.size || [...times].some((value) => !matching.has(value)));
+    });
+  }
   if (field === "last_admission") {
     const byDay = (value: OpeningValues[OpeningField]) => {
       const rules = typeof value === "string" ? [{ time: value }] : value as readonly AdmissionRule[];
@@ -466,6 +610,7 @@ export function openingHoursFor(fact: OpeningFact | undefined, day?: string, adm
   rules.sort((a, b) => a.opens.localeCompare(b.opens));
   const lastAdmission = lastAdmissionFor(admission, day);
   return { opens: rules[0]!.opens, closes: rules[0]!.closes, intervals: rules.map(({ opens, closes }) => ({ opens, closes })), source: fact.sources[0]?.url ?? fact.sources[0]?.kind,
+    ...(fact.coverage === undefined || fact.coverage === "unknown" ? {} : { coverage: fact.coverage }),
     ...(lastAdmission ? { last_admission: lastAdmission } : {}) };
 }
 
@@ -473,12 +618,15 @@ export function validOpeningFact(value: unknown): value is OpeningFact {
   if (!value || typeof value !== "object") return false;
   const r = value as OpeningFact;
   // 旧时段和入场字段可能把相邻标签绑定到错误时刻，须重新查询。
-  const compatible = r.policy_version === OPENING_POLICY_VERSION
-    || (r.policy_version === 8 && r.field === "closure")
-    || ([5, 6, 7, 8].includes(r.policy_version) && (r.field === "sessions" || r.field === "notices"));
+  const compatible = r.policy_version === OPENING_POLICY_VERSION || r.policy_version === 13 && r.field !== "hours";
   if (!compatible || typeof r.id !== "string" || typeof r.city !== "string" || typeof r.name !== "string" || !Number.isFinite(r.observed_at)
     || !OPENING_FIELDS.includes(r.field) || !["verified", "not_found", "conflicting", "needs_confirmation"].includes(r.status) || !Array.isArray(r.sources)
     || !r.sources.every((s) => s && ["official", "government", "platform", "amap", "osm", "search"].includes(s.kind) && typeof s.quote === "string")) return false;
+  if (r.coverage !== undefined && !["source_declared", "partial", "unknown"].includes(r.coverage)) return false;
+  if (r.alternatives !== undefined && (!Array.isArray(r.alternatives) || r.alternatives.length > 8 || !r.alternatives.every((entry) => {
+    if (!entry || !Array.isArray(entry.sources)) return false;
+    return validOpeningFact({ ...r, alternatives: undefined, status: "verified", value: entry.value, sources: entry.sources });
+  }))) return false;
   if (r.status !== "verified") return r.value === undefined;
   if (r.field === "hours") return Array.isArray(r.value) && r.value.length > 0 && r.value.every((v) => Boolean(v && time(v.opens) && v.opens !== "24:00" && time(v.closes) && v.opens !== v.closes && validScope(v)));
   if (r.field === "closure") return Boolean(r.value && Array.isArray(r.value.closed_on) && r.value.closed_on.every((d) => (WEEKDAYS as readonly string[]).includes(d)) && typeof r.value.holiday_exception === "boolean" && validScope(r.value));
