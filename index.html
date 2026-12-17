@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+<title>织旅 · Agent 执行回放</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><strong><span class="logo">织</span> 织旅 <small>ZhiTravel</small></strong><a href="https://github.com/Void11-16/minicode">GitHub ↗</a></header>
+<main>
+<p class="tag">2026.11 &nbsp; / &nbsp; 历史评测 · 无需密钥</p>
+<h1>一次行程，如何改好？</h1>
+<nav aria-label="选择评测案例" id="cities"></nav>
+<section aria-live="polite" id="summary">
+<div><b id="status"></b><h2 id="request">正在载入本地快照…</h2></div>
+<p id="comment"></p>
+</section>
+<div class="grid">
+<section>
+<div class="line"><h2 id="day"></h2><div class="switch"><button id="before">修改前</button><button id="final">修改后</button></div></div>
+<p id="route"></p>
+<ol id="items"></ol>
+</section>
+<section>
+<div class="line"><h2 id="heading"></h2><span id="quality"></span></div>
+<div id="stats"></div>
+<div class="line"><b id="step"></b><button id="play">自动回放</button></div>
+<div id="steps" aria-label="点选工具调用"></div>
+<div id="detail" aria-live="polite"></div>
+<div class="line"><button id="prev">← 上一步</button><button id="next">下一步 →</button></div>
+</section>
+</div>
+<footer>左侧行程仅列有时间的条目。工具按调用顺序回放，播放间隔与实际耗时无关。P0、P1 会阻止严格通过，P2 包含出行前待确认事项。杭州的执行记录仅统计初次规划，行程对比来自后续单独修订。<br>公开样例经过脱敏和摘要处理，仅用于展示系统行为。<a href="https://github.com/Void11-16/minicode/tree/main/benchmarks">查看评测方法 ↗</a></footer>
+</main>
+</body>
+</html>
